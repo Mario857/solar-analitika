@@ -293,6 +293,8 @@ export default function Home() {
   /* Months already fetched (or found empty) during this visit — never fetched
      again automatically, only when the user presses refresh */
   const checkedMonthKeysRef = useRef(new Set<string>());
+  /* "month|login source" pairs already tried for missing FusionSolar production */
+  const fusionSolarRetryKeysRef = useRef(new Set<string>());
   /* The background sync outlives renders, so it reads the month on screen from here */
   const selectedMonthKeyRef = useRef("");
   const silentHepLoginRef = useRef<SilentLoginAttempt | null>(null);
@@ -705,6 +707,13 @@ export default function Home() {
     return loginSilentlyOnce(silentFusionSolarLoginRef, fusionSolarCredentialsKey, () => loginFusionSolar(credentials, true));
   }
 
+  /** Identifies what a FusionSolar fetch would authenticate with right now */
+  function getFusionSolarSourceKey(): string {
+    const cachedTokens = loadCachedTokens();
+    if (cachedTokens.fsCookieExpiry > Date.now()) return `cookie:${cachedTokens.fsCookieExpiry}`;
+    return `login:${credentials.fusionSolarUsername}:${credentials.fusionSolarPassword.length}`;
+  }
+
   /* A month cached without panel production while a station is configured is
      worth one more try as soon as FusionSolar is reachable again. */
   function canFetchFusionSolar(): boolean {
@@ -745,12 +754,17 @@ export default function Home() {
     const currentMonthKey = toMonthPrefix(getCurrentMonthSelection());
     /* "YYYY-MM" keys compare chronologically; HEP has nothing for future months */
     if (monthKey > currentMonthKey) return false;
+    /* A month without panel production gets one try per FusionSolar login source,
+       even if it was already fetched this visit — otherwise typing the FusionSolar
+       login after a sync would change nothing until the next visit. */
+    const isMissingFusionSolar = cached !== null && !cached.hasFusionSolar && canFetchFusionSolar();
+    const fusionSolarRetryKey = `${monthKey}|${getFusionSolarSourceKey()}`;
+    if (isMissingFusionSolar && !fusionSolarRetryKeysRef.current.has(fusionSolarRetryKey)) return true;
     if (cached && monthKey === currentMonthKey) {
       return Date.now() - new Date(cached.cachedAt).getTime() > CURRENT_MONTH_MAX_AGE_MS;
     }
     if (checkedMonthKeysRef.current.has(monthKey)) return false;
-    const isMissingFusionSolar = cached !== null && !cached.hasFusionSolar && canFetchFusionSolar();
-    return cached === null || isCachedMonthStale(cached) || isMissingFusionSolar;
+    return cached === null || isCachedMonthStale(cached);
   }
 
   async function syncMonth(month: MonthSelection): Promise<MonthSyncResult> {
@@ -764,7 +778,11 @@ export default function Home() {
     /* The store, not this render's config: a sync started renders ago must still
        use the meter and station saved since */
     wasHepTokenRejectedRef.current = false;
+    const monthKeyForRetry = toMonthPrefix(month);
+    fusionSolarRetryKeysRef.current.add(`${monthKeyForRetry}|${getFusionSolarSourceKey()}`);
     let fetched = await fetchAndProcessMonth(month, tokens.hepToken, tokens.fsCookie, getConfigSnapshot());
+    /* A silent login during the fetch changes the source; that attempt counts too */
+    fusionSolarRetryKeysRef.current.add(`${monthKeyForRetry}|${getFusionSolarSourceKey()}`);
     if (!fetched && wasHepTokenRejectedRef.current) {
       /* HEP dropped the token before our guessed expiry. It is now marked expired,
          so resolving again logs in with the session credentials if there are any;
