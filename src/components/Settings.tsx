@@ -1,8 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Config, SessionCredentials, TariffPeriod } from "@/lib/types";
 import { DEFAULTS } from "@/lib/config";
+import DecimalInput from "@/components/DecimalInput";
+import LocationPicker from "@/components/LocationPicker";
+import TariffPeriodEditor from "@/components/TariffPeriodEditor";
+import TariffPriceFields, { NumericTariffKey, getEnergyFieldKeys, getNetworkFieldKeys, parseTariffModel } from "@/components/TariffPriceFields";
+import {
+  CHECKBOX_LABEL_CLASSES,
+  DANGER_BUTTON_CLASSES,
+  DETAILS_SUMMARY_CLASSES,
+  FIELD_GROUP_CLASSES,
+  HELP_TEXT_CLASSES,
+  INPUT_CLASSES,
+  LABEL_CLASSES,
+  SECONDARY_BUTTON_CLASSES,
+  SECTION_BOX_CLASSES,
+  SECTION_HEADING_CLASSES,
+} from "@/components/SettingsStyles";
 
 interface SettingsProps {
   config: Config;
@@ -12,11 +28,27 @@ interface SettingsProps {
   onCredentialsChange: (credentials: SessionCredentials) => void;
 }
 
+/* Long enough to batch a burst of keystrokes into one localStorage write,
+   short enough that closing the tab right after typing rarely loses anything. */
+const AUTO_SAVE_DELAY_MS = 500;
 const SAVE_FEEDBACK_DURATION_MS = 2000;
 
+type SaveStatus = "idle" | "pending" | "saved";
+
+const SAVE_STATUS_MESSAGES: Record<SaveStatus, string> = {
+  idle: "Promjene se spremaju automatski",
+  pending: "Spremanje…",
+  saved: "Spremljeno \u2713",
+};
+
 export default function Settings({ config, credentials, onSave, onReset, onCredentialsChange }: SettingsProps) {
+  const idPrefix = useId();
   const [localConfig, setLocalConfig] = useState<Config>({ ...config });
-  const [isSaved, setIsSaved] = useState(false);
+  /* True only for user edits — re-seeding from props must not trigger a save,
+     otherwise every save would re-seed and schedule another save forever. */
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isShowingSavedFeedback, setIsShowingSavedFeedback] = useState(false);
+  const [isConfirmingReset, setIsConfirmingReset] = useState(false);
 
   /* Re-seed the editable copy when the saved config changes (e.g. a fresh token
      was stored during analysis). Adjusting state during render is React's
@@ -25,34 +57,65 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
   if (syncedConfig !== config) {
     setSyncedConfig(config);
     setLocalConfig({ ...config });
+    setHasUnsavedChanges(false);
   }
 
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const saveTimer = setTimeout(() => {
+      onSave(localConfig);
+      setHasUnsavedChanges(false);
+      setIsShowingSavedFeedback(true);
+    }, AUTO_SAVE_DELAY_MS);
+    return () => clearTimeout(saveTimer);
+  }, [hasUnsavedChanges, localConfig, onSave]);
+
+  useEffect(() => {
+    if (!isShowingSavedFeedback) return;
+    const feedbackTimer = setTimeout(() => setIsShowingSavedFeedback(false), SAVE_FEEDBACK_DURATION_MS);
+    return () => clearTimeout(feedbackTimer);
+  }, [isShowingSavedFeedback]);
+
+  const updateConfig = (updater: (previous: Config) => Config) => {
+    setLocalConfig(updater);
+    setHasUnsavedChanges(true);
+  };
+
   const updateField = <K extends keyof Config>(key: K, value: Config[K]) => {
-    setLocalConfig((prev) => ({ ...prev, [key]: value }));
+    updateConfig((previous) => ({ ...previous, [key]: value }));
+  };
+
+  const updateTariffPrice = (key: NumericTariffKey, value: number) => {
+    updateField(key, value);
+  };
+
+  const handleLocationChange = (latitude: number, longitude: number) => {
+    updateConfig((previous) => ({ ...previous, latitude, longitude }));
   };
 
   const updateCredential = <K extends keyof SessionCredentials>(key: K, value: string) => {
     onCredentialsChange({ ...credentials, [key]: value });
   };
 
-  const handleSave = () => {
-    onSave(localConfig);
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), SAVE_FEEDBACK_DURATION_MS);
-  };
-
-  const handleReset = () => {
+  const handleConfirmReset = () => {
     onReset();
-    setIsSaved(true);
-    setTimeout(() => setIsSaved(false), SAVE_FEEDBACK_DURATION_MS);
+    setIsConfirmingReset(false);
+    setIsShowingSavedFeedback(true);
   };
 
   const updatePeriodField = <K extends keyof TariffPeriod>(index: number, key: K, value: TariffPeriod[K]) => {
-    setLocalConfig((prev) => {
-      const updated = [...prev.tariffHistory];
+    updateConfig((previous) => {
+      const updated = [...previous.tariffHistory];
       updated[index] = { ...updated[index], [key]: value };
-      return { ...prev, tariffHistory: updated };
+      return { ...previous, tariffHistory: updated };
     });
+  };
+
+  const handleDeletePeriod = (index: number) => {
+    updateConfig((previous) => ({
+      ...previous,
+      tariffHistory: previous.tariffHistory.filter((_, periodIndex) => periodIndex !== index),
+    }));
   };
 
   const handleAddPeriod = () => {
@@ -76,409 +139,261 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
       renewableEnergyRate: DEFAULTS.renewableEnergyRate,
       vatRate: DEFAULTS.vatRate,
     };
-    setLocalConfig((prev) => ({
-      ...prev,
-      tariffHistory: [...prev.tariffHistory, newPeriod].sort((a, b) => a.validFrom.localeCompare(b.validFrom)),
+    updateConfig((previous) => ({
+      ...previous,
+      tariffHistory: [...previous.tariffHistory, newPeriod].sort((a, b) => a.validFrom.localeCompare(b.validFrom)),
     }));
   };
 
   const isSingleTariff = localConfig.tariffModel === "single";
+  const fieldId = (name: string) => `${idPrefix}-${name}`;
+  /* Local alias kept so the credential inputs below stay untouched by this refactor */
+  const inputClasses = INPUT_CLASSES;
 
-  const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
-  const sectionHeading = "font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-4";
-  const inputClasses = "bg-background border border-border rounded-sm px-3 py-2.5 text-text font-mono text-sm outline-none transition-all duration-150 w-full resize-y focus:border-amber focus:shadow-[0_0_0_2px_rgba(240,164,32,0.2)]";
-  const labelClasses = "font-mono text-[0.65rem] font-medium uppercase tracking-wider text-text-dim";
-  const fieldGroup = "flex flex-col gap-2";
-  const unitClasses = "font-mono text-[0.6rem] text-text-dim mt-0.5";
+  const saveStatus = ((): SaveStatus => {
+    if (hasUnsavedChanges) return "pending";
+    if (isShowingSavedFeedback) return "saved";
+    return "idle";
+  })();
 
-  const singleTariffFields = (
-    <div className="grid gap-4 grid-cols-2 sm:grid-cols-3">
-      <div className={fieldGroup}>
-        <label className={labelClasses}>JT cijena</label>
-        <input
-          className={inputClasses}
-          type="number"
-          step="0.000001"
-          value={localConfig.energyPriceSingleTariff}
-          onChange={(e) => updateField("energyPriceSingleTariff", parseFloat(e.target.value) || 0)}
-        />
-        <span className={unitClasses}>€/kWh</span>
-      </div>
-      <div className={fieldGroup}>
-        <label className={labelClasses}>Opskrbna nakn.</label>
-        <input
-          className={inputClasses}
-          type="number"
-          step="0.001"
-          value={localConfig.supplyFee}
-          onChange={(e) => updateField("supplyFee", parseFloat(e.target.value) || 0)}
-        />
-        <span className={unitClasses}>€/mj</span>
-      </div>
-      <div className={`${fieldGroup} justify-end`}>
-        <label className={labelClasses}>
-          <input
-            type="checkbox"
-            className="mr-1.5"
-            checked={localConfig.solidarityDiscount}
-            onChange={(e) => updateField("solidarityDiscount", e.target.checked)}
-          />{" "}
-          Popust solidarna
-        </label>
-      </div>
+  /* VT/NT hours only matter on the dual tariff, where they decide which price applies */
+  const tariffHoursNote = isSingleTariff ? null : (
+    <p className={HELP_TEXT_CLASSES}>Viša tarifa (VT): zimi 07–21 h, ljeti 08–22 h. Niža tarifa (NT): ostatak dana.</p>
+  );
+
+  const tariffPeriodEditors = localConfig.tariffHistory.map((period, index) => (
+    <TariffPeriodEditor
+      key={index}
+      idPrefix={fieldId(`period-${index}`)}
+      period={period}
+      periodNumber={index + 1}
+      onFieldChange={(key, value) => updatePeriodField(index, key, value)}
+      onDelete={() => handleDeletePeriod(index)}
+    />
+  ));
+
+  const resetControls = isConfirmingReset ? (
+    <div className="flex gap-3 flex-wrap items-center" role="group" aria-label="Potvrda vraćanja zadanih postavki">
+      <span className="font-mono text-xs text-text">Sve postavke i povijest cijena bit će vraćene na zadano.</span>
+      <button type="button" className={DANGER_BUTTON_CLASSES} onClick={handleConfirmReset}>Potvrdi vraćanje</button>
+      <button type="button" className={SECONDARY_BUTTON_CLASSES} onClick={() => setIsConfirmingReset(false)}>Odustani</button>
     </div>
+  ) : (
+    <button
+      type="button"
+      className="bg-transparent border border-border text-text rounded-sm px-6 py-2.5 min-h-10 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:border-amber hover:text-amber hover:bg-transparent"
+      onClick={() => setIsConfirmingReset(true)}
+    >
+      Vrati zadano
+    </button>
   );
-
-  const dualTariffFields = (
-    <>
-      <div className="grid gap-4 grid-cols-2 sm:grid-cols-4">
-        <div className={fieldGroup}>
-          <label className={labelClasses}>VT</label>
-          <input className={inputClasses} type="number" step="0.000001" value={localConfig.energyPriceHighTariff} onChange={(e) => updateField("energyPriceHighTariff", parseFloat(e.target.value) || 0)} />
-        </div>
-        <div className={fieldGroup}>
-          <label className={labelClasses}>NT</label>
-          <input className={inputClasses} type="number" step="0.000001" value={localConfig.energyPriceLowTariff} onChange={(e) => updateField("energyPriceLowTariff", parseFloat(e.target.value) || 0)} />
-        </div>
-        <div className={fieldGroup}>
-          <label className={labelClasses}>Opskrbna</label>
-          <input className={inputClasses} type="number" step="0.001" value={localConfig.supplyFee} onChange={(e) => updateField("supplyFee", parseFloat(e.target.value) || 0)} />
-        </div>
-        <div className={fieldGroup}>
-          <label className={labelClasses}>
-            <input type="checkbox" className="mr-1.5" checked={localConfig.solidarityDiscount} onChange={(e) => updateField("solidarityDiscount", e.target.checked)} />{" "}
-            Popust sol.
-          </label>
-        </div>
-      </div>
-      <div className="font-mono text-[0.6rem] text-text-dim leading-normal mt-3">Zima VT 07–21 NT 21–07 | Ljeto VT 08–22 NT 22–08</div>
-    </>
-  );
-
-  const tariffFields = isSingleTariff ? singleTariffFields : dualTariffFields;
-
-  const singleTariffNetworkFields = (
-    <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 md:grid-cols-4">
-      <div className={fieldGroup}><label className={labelClasses}>Dist JT</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.distributionSingleTariff} onChange={(e) => updateField("distributionSingleTariff", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Prij JT</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.transmissionSingleTariff} onChange={(e) => updateField("transmissionSingleTariff", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Mjerna</label><input className={inputClasses} type="number" step="0.001" value={localConfig.meteringFee} onChange={(e) => updateField("meteringFee", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Solidarna</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.solidarityRate} onChange={(e) => updateField("solidarityRate", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>OIE</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.renewableEnergyRate} onChange={(e) => updateField("renewableEnergyRate", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>PDV</label><input className={inputClasses} type="number" step="0.01" value={localConfig.vatRate} onChange={(e) => updateField("vatRate", parseFloat(e.target.value) || 0)} /></div>
-    </div>
-  );
-
-  const dualTariffNetworkFields = (
-    <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 md:grid-cols-4">
-      <div className={fieldGroup}><label className={labelClasses}>Dist VT</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.distributionHighTariff} onChange={(e) => updateField("distributionHighTariff", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Dist NT</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.distributionLowTariff} onChange={(e) => updateField("distributionLowTariff", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Prij VT</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.transmissionHighTariff} onChange={(e) => updateField("transmissionHighTariff", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Prij NT</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.transmissionLowTariff} onChange={(e) => updateField("transmissionLowTariff", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Mjerna</label><input className={inputClasses} type="number" step="0.001" value={localConfig.meteringFee} onChange={(e) => updateField("meteringFee", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>Solidarna</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.solidarityRate} onChange={(e) => updateField("solidarityRate", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>OIE</label><input className={inputClasses} type="number" step="0.000001" value={localConfig.renewableEnergyRate} onChange={(e) => updateField("renewableEnergyRate", parseFloat(e.target.value) || 0)} /></div>
-      <div className={fieldGroup}><label className={labelClasses}>PDV</label><input className={inputClasses} type="number" step="0.01" value={localConfig.vatRate} onChange={(e) => updateField("vatRate", parseFloat(e.target.value) || 0)} /></div>
-    </div>
-  );
-
-  const networkFields = isSingleTariff ? singleTariffNetworkFields : dualTariffNetworkFields;
-  const saveButtonLabel = isSaved ? "Spremljeno \u2713" : "Spremi postavke";
 
   return (
     <>
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>HEP Mjerenja</h3>
+      <div className={SECTION_BOX_CLASSES}>
+        <h3 className={SECTION_HEADING_CLASSES}>HEP Mjerenja</h3>
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Korisničko ime</label>
-            <input className={inputClasses} type="text" value={credentials.hepUsername} onChange={(e) => updateCredential("hepUsername", e.target.value)} placeholder="mjerenje.hep.hr korisnik" autoComplete="off" />
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("hep-username")} className={LABEL_CLASSES}>Korisničko ime</label>
+            <input id={fieldId("hep-username")} className={inputClasses} type="text" value={credentials.hepUsername} onChange={(e) => updateCredential("hepUsername", e.target.value)} placeholder="mjerenje.hep.hr korisnik" autoComplete="off" />
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Lozinka</label>
-            <input className={inputClasses} type="password" value={credentials.hepPassword} onChange={(e) => updateCredential("hepPassword", e.target.value)} placeholder="mjerenje.hep.hr lozinka" autoComplete="off" />
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("hep-password")} className={LABEL_CLASSES}>Lozinka</label>
+            <input id={fieldId("hep-password")} className={inputClasses} type="password" value={credentials.hepPassword} onChange={(e) => updateCredential("hepPassword", e.target.value)} placeholder="mjerenje.hep.hr lozinka" autoComplete="off" />
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Broj mjernog mjesta</label>
-            <input className={inputClasses} type="text" value={localConfig.meter} onChange={(e) => updateField("meter", e.target.value)} />
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("meter")} className={LABEL_CLASSES}>Broj mjernog mjesta</label>
+            <input id={fieldId("meter")} className={INPUT_CLASSES} type="text" value={localConfig.meter} onChange={(e) => updateField("meter", e.target.value)} aria-describedby={fieldId("meter-help")} />
+            <span id={fieldId("meter-help")} className={HELP_TEXT_CLASSES}>Nalazi se na računu za struju i na mjerenje.hep.hr</span>
           </div>
         </div>
+        <p className={`${HELP_TEXT_CLASSES} mt-3`}>Korisničko ime i lozinka ne spremaju se — vrijede samo dok je kartica otvorena.</p>
         <details className="mt-3">
-          <summary className={`${labelClasses} cursor-pointer hover:text-amber`}>Ručni Bearer token (alternativa)</summary>
-          <div className="mt-2">
-            <input className={inputClasses} type="password" value={localConfig.token} onChange={(e) => updateField("token", e.target.value)} placeholder="HEP API token..." autoComplete="off" />
-            <span className={unitClasses}>Koristite ako auto-prijava ne radi</span>
+          <summary className={DETAILS_SUMMARY_CLASSES}>Ručni Bearer token (alternativa)</summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <label htmlFor={fieldId("hep-token")} className={LABEL_CLASSES}>Bearer token</label>
+            <input id={fieldId("hep-token")} className={INPUT_CLASSES} type="password" value={localConfig.token} onChange={(e) => updateField("token", e.target.value)} placeholder="HEP API token..." autoComplete="off" aria-describedby={fieldId("hep-token-help")} />
+            <span id={fieldId("hep-token-help")} className={HELP_TEXT_CLASSES}>Koristite ako auto-prijava ne radi</span>
           </div>
         </details>
       </div>
 
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>FusionSolar (Huawei)</h3>
+      <div className={SECTION_BOX_CLASSES}>
+        <h3 className={SECTION_HEADING_CLASSES}>FusionSolar (Huawei)</h3>
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Korisničko ime</label>
-            <input className={inputClasses} type="text" value={credentials.fusionSolarUsername} onChange={(e) => updateCredential("fusionSolarUsername", e.target.value)} placeholder="FusionSolar email ili korisnik" autoComplete="off" />
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("fs-username")} className={LABEL_CLASSES}>Korisničko ime</label>
+            <input id={fieldId("fs-username")} className={inputClasses} type="text" value={credentials.fusionSolarUsername} onChange={(e) => updateCredential("fusionSolarUsername", e.target.value)} placeholder="FusionSolar email ili korisnik" autoComplete="off" />
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Lozinka</label>
-            <input className={inputClasses} type="password" value={credentials.fusionSolarPassword} onChange={(e) => updateCredential("fusionSolarPassword", e.target.value)} placeholder="FusionSolar lozinka" autoComplete="off" />
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("fs-password")} className={LABEL_CLASSES}>Lozinka</label>
+            <input id={fieldId("fs-password")} className={inputClasses} type="password" value={credentials.fusionSolarPassword} onChange={(e) => updateCredential("fusionSolarPassword", e.target.value)} placeholder="FusionSolar lozinka" autoComplete="off" />
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Station DN</label>
-            <input className={inputClasses} type="text" value={localConfig.fusionSolarStation} onChange={(e) => updateField("fusionSolarStation", e.target.value)} />
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("fs-station")} className={LABEL_CLASSES}>Oznaka elektrane (Station DN)</label>
+            <input id={fieldId("fs-station")} className={INPUT_CLASSES} type="text" value={localConfig.fusionSolarStation} onChange={(e) => updateField("fusionSolarStation", e.target.value)} placeholder="NE=123456789" aria-describedby={fieldId("fs-station-help")} />
+            {/* FusionSolar login does not return the station list, so the DN cannot be auto-detected here */}
+            <span id={fieldId("fs-station-help")} className={HELP_TEXT_CLASSES}>
+              Prijavite se na FusionSolar web i otvorite svoju elektranu — adresa stranice sadrži dio „NE=…“ (npr. NE=123456789). Kopirajte ga zajedno s „NE=“.
+            </span>
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Subdomena</label>
-            <input className={inputClasses} type="text" value={localConfig.fusionSolarSubdomain} onChange={(e) => updateField("fusionSolarSubdomain", e.target.value)} placeholder="uni004eu5" />
-            <span className={unitClasses}>Prefiks iz FusionSolar URL-a</span>
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("fs-subdomain")} className={LABEL_CLASSES}>Subdomena</label>
+            <input id={fieldId("fs-subdomain")} className={INPUT_CLASSES} type="text" value={localConfig.fusionSolarSubdomain} onChange={(e) => updateField("fusionSolarSubdomain", e.target.value)} placeholder="uni004eu5" aria-describedby={fieldId("fs-subdomain-help")} />
+            <span id={fieldId("fs-subdomain-help")} className={HELP_TEXT_CLASSES}>Prvi dio adrese nakon prijave, npr. uni004eu5 iz uni004eu5.fusionsolar.huawei.com</span>
           </div>
         </div>
         <details className="mt-3">
-          <summary className={`${labelClasses} cursor-pointer hover:text-amber`}>Ručni cookie (alternativa)</summary>
-          <div className="mt-2">
-            <textarea className={inputClasses} rows={2} value={localConfig.fusionSolarCookie} onChange={(e) => updateField("fusionSolarCookie", e.target.value)} placeholder="JSESSIONID=...;HWWAFSESID=...;SSO_TGC_=..." />
-            <span className={unitClasses}>Koristite ako auto-prijava ne radi</span>
+          <summary className={DETAILS_SUMMARY_CLASSES}>Ručni cookie (alternativa)</summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <label htmlFor={fieldId("fs-cookie")} className={LABEL_CLASSES}>Cookie</label>
+            <textarea id={fieldId("fs-cookie")} className={INPUT_CLASSES} rows={2} value={localConfig.fusionSolarCookie} onChange={(e) => updateField("fusionSolarCookie", e.target.value)} placeholder="JSESSIONID=...;HWWAFSESID=...;SSO_TGC_=..." aria-describedby={fieldId("fs-cookie-help")} />
+            <span id={fieldId("fs-cookie-help")} className={HELP_TEXT_CLASSES}>Koristite ako auto-prijava ne radi</span>
           </div>
         </details>
       </div>
 
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>AI Asistent (OpenRouter)</h3>
+      <div className={SECTION_BOX_CLASSES}>
+        <h3 className={SECTION_HEADING_CLASSES}>AI Asistent (OpenRouter)</h3>
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
-          <div className={fieldGroup}>
-            <label className={labelClasses}>API ključ</label>
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("openrouter-key")} className={LABEL_CLASSES}>API ključ</label>
             <input
-              className={inputClasses}
+              id={fieldId("openrouter-key")}
+              className={INPUT_CLASSES}
               type="password"
               value={localConfig.openRouterApiKey}
               onChange={(e) => updateField("openRouterApiKey", e.target.value)}
               placeholder="sk-or-v1-..."
               autoComplete="off"
+              aria-describedby={fieldId("openrouter-key-help")}
             />
-            <span className={unitClasses}>Kreirajte ključ na openrouter.ai/keys</span>
+            <span id={fieldId("openrouter-key-help")} className={HELP_TEXT_CLASSES}>Kreirajte ključ na openrouter.ai/keys</span>
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Model</label>
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("openrouter-model")} className={LABEL_CLASSES}>Model</label>
             <input
-              className={inputClasses}
+              id={fieldId("openrouter-model")}
+              className={INPUT_CLASSES}
               type="text"
-              list="openrouter-model-suggestions"
+              list={fieldId("openrouter-model-suggestions")}
               value={localConfig.openRouterModel}
               onChange={(e) => updateField("openRouterModel", e.target.value)}
               placeholder="anthropic/claude-sonnet-4.5"
+              aria-describedby={fieldId("openrouter-model-help")}
             />
-            <datalist id="openrouter-model-suggestions">
+            <datalist id={fieldId("openrouter-model-suggestions")}>
               <option value="anthropic/claude-sonnet-4.5" />
               <option value="anthropic/claude-haiku-4.5" />
               <option value="openai/gpt-4o-mini" />
               <option value="google/gemini-2.5-flash" />
               <option value="deepseek/deepseek-chat" />
             </datalist>
-            <span className={unitClasses}>OpenRouter model ID — bilo koji model s openrouter.ai/models</span>
+            <span id={fieldId("openrouter-model-help")} className={HELP_TEXT_CLASSES}>OpenRouter model ID — bilo koji model s openrouter.ai/models</span>
           </div>
         </div>
       </div>
 
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Solarni sustav</h3>
+      <div className={SECTION_BOX_CLASSES}>
+        <h3 className={SECTION_HEADING_CLASSES}>Solarni sustav</h3>
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Instalirana snaga</label>
-            <input
-              className={inputClasses}
-              type="number"
-              step="0.1"
-              min="0"
-              value={localConfig.installedKwp || ""}
-              onChange={(e) => updateField("installedKwp", parseFloat(e.target.value) || 0)}
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("installed-kwp")} className={LABEL_CLASSES}>Instalirana snaga (kWp)</label>
+            <DecimalInput
+              id={fieldId("installed-kwp")}
+              className={INPUT_CLASSES}
+              value={localConfig.installedKwp}
+              onValueChange={(value) => updateField("installedKwp", value)}
               placeholder="npr. 10.8"
+              isZeroShownEmpty
+              describedById={fieldId("installed-kwp-help")}
             />
-            <span className={unitClasses}>kWp — ukupna vršna snaga panela</span>
+            <span id={fieldId("installed-kwp-help")} className={HELP_TEXT_CLASSES}>Ukupna vršna snaga panela</span>
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Cijena sustava (s instalacijom)</label>
-            <input
-              className={inputClasses}
-              type="number"
-              step="100"
-              min="0"
-              value={localConfig.systemCostEur || ""}
-              onChange={(e) => updateField("systemCostEur", parseFloat(e.target.value) || 0)}
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("system-cost")} className={LABEL_CLASSES}>Cijena sustava s instalacijom (€)</label>
+            <DecimalInput
+              id={fieldId("system-cost")}
+              className={INPUT_CLASSES}
+              value={localConfig.systemCostEur}
+              onValueChange={(value) => updateField("systemCostEur", value)}
               placeholder="npr. 7500"
+              isZeroShownEmpty
+              describedById={fieldId("system-cost-help")}
             />
-            <span className={unitClasses}>€ — ukupna investicija za ROI izračun</span>
+            <span id={fieldId("system-cost-help")} className={HELP_TEXT_CLASSES}>Ukupna investicija za izračun povrata (ROI)</span>
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Datum instalacije</label>
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("installation-date")} className={LABEL_CLASSES}>Datum instalacije</label>
             <input
-              className={inputClasses}
+              id={fieldId("installation-date")}
+              className={INPUT_CLASSES}
               type="date"
               value={localConfig.installationDate}
               onChange={(e) => updateField("installationDate", e.target.value)}
+              aria-describedby={fieldId("installation-date-help")}
             />
-            <span className={unitClasses}>Za praćenje napretka otplate</span>
+            <span id={fieldId("installation-date-help")} className={HELP_TEXT_CLASSES}>Za praćenje napretka otplate</span>
           </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Latitude</label>
-            <input
-              className={inputClasses}
-              type="number"
-              step="0.001"
-              value={localConfig.latitude}
-              onChange={(e) => updateField("latitude", parseFloat(e.target.value) || 0)}
-            />
-            <span className={unitClasses}>Za vremensku prognozu</span>
-          </div>
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Longitude</label>
-            <input
-              className={inputClasses}
-              type="number"
-              step="0.001"
-              value={localConfig.longitude}
-              onChange={(e) => updateField("longitude", parseFloat(e.target.value) || 0)}
-            />
-            <span className={unitClasses}>Za vremensku prognozu</span>
-          </div>
+        </div>
+        <div className="mt-4">
+          <LocationPicker idPrefix={fieldId("location")} latitude={localConfig.latitude} longitude={localConfig.longitude} onLocationChange={handleLocationChange} />
         </div>
       </div>
 
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Tarifni model</h3>
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-3 mb-4">
-          <div className={fieldGroup}>
-            <label className={labelClasses}>Model</label>
-            <select className={inputClasses} value={localConfig.tariffModel} onChange={(e) => updateField("tariffModel", e.target.value as "single" | "dual")}>
-              <option value="single">HEPI Plavi (jednotarifni)</option>
-              <option value="dual">HEPI Bijeli (dvotarifni)</option>
-            </select>
-          </div>
+      <div className={SECTION_BOX_CLASSES}>
+        <h3 className={SECTION_HEADING_CLASSES}>Tarifni model</h3>
+        <div className={`${FIELD_GROUP_CLASSES} sm:max-w-sm`}>
+          <label htmlFor={fieldId("tariff-model")} className={LABEL_CLASSES}>Model</label>
+          <select id={fieldId("tariff-model")} className={INPUT_CLASSES} value={localConfig.tariffModel} onChange={(e) => updateField("tariffModel", parseTariffModel(e.target.value))}>
+            <option value="single">HEPI Plavi (jednotarifni)</option>
+            <option value="dual">HEPI Bijeli (dvotarifni)</option>
+          </select>
         </div>
-        {tariffFields}
-      </div>
+        <div className="mt-2 flex flex-col gap-1">
+          {tariffHoursNote}
+          <p className={HELP_TEXT_CLASSES}>
+            Cijene i naknade unaprijed su popunjene prema HEP-ovom računu. Promijenite ih pod „Napredno“ samo ako se razlikuju od vašeg računa.
+          </p>
+        </div>
 
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Mreža i naknade (bez PDV-a)</h3>
-        {networkFields}
-      </div>
+        <details className="mt-4 border-t border-border pt-2">
+          <summary className={DETAILS_SUMMARY_CLASSES}>Napredno — cijene, naknade i povijest cijena</summary>
+          <div className="flex flex-col gap-6 mt-4">
+            <section className="flex flex-col gap-4">
+              <h4 className={LABEL_CLASSES}>Cijena energije (bez PDV-a)</h4>
+              <TariffPriceFields idPrefix={fieldId("energy")} prices={localConfig} fieldKeys={getEnergyFieldKeys(localConfig.tariffModel)} onFieldChange={updateTariffPrice} />
+            </section>
 
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Povijest cijena</h3>
-        <p className="font-mono text-[0.6rem] text-text-dim leading-normal mb-4">
-          Dodajte periode s različitim cijenama. Zadnje cijene iznad se koriste za mjesece bez definiranog perioda.
-        </p>
+            <section className="flex flex-col gap-4">
+              <h4 className={LABEL_CLASSES}>Mreža i naknade (bez PDV-a)</h4>
+              <TariffPriceFields idPrefix={fieldId("network")} prices={localConfig} fieldKeys={getNetworkFieldKeys(localConfig.tariffModel)} onFieldChange={updateTariffPrice} />
+              <label className={CHECKBOX_LABEL_CLASSES}>
+                <input type="checkbox" className="size-4" checked={localConfig.solidarityDiscount} onChange={(e) => updateField("solidarityDiscount", e.target.checked)} />
+                Oslobođenje od solidarne naknade
+              </label>
+              <p className={HELP_TEXT_CLASSES}>Uključite ako solidarna naknada na vašem računu iznosi 0 €.</p>
+            </section>
 
-        {localConfig.tariffHistory.map((period, index) => (
-          <details key={index} className="mb-3 border border-border rounded-sm">
-            <summary className="flex items-center justify-between px-3 py-2 cursor-pointer hover:bg-surface-2">
-              <span className="font-mono text-xs text-text">
-                {period.label || `Period ${index + 1}`} — od {period.validFrom}
-              </span>
-              <button
-                className="font-mono text-xs text-red hover:text-red/70 px-2"
-                onClick={(e) => {
-                  e.preventDefault();
-                  const updated = localConfig.tariffHistory.filter((_, i) => i !== index);
-                  setLocalConfig((prev) => ({ ...prev, tariffHistory: updated }));
-                }}
-              >
-                Obriši
-              </button>
-            </summary>
-            <div className="p-3 border-t border-border">
-              <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4">
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Naziv</label>
-                  <input className={inputClasses} type="text" value={period.label} onChange={(e) => updatePeriodField(index, "label", e.target.value)} placeholder="npr. HEPI 2024" />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Od datuma</label>
-                  <input className={inputClasses} type="date" value={period.validFrom} onChange={(e) => updatePeriodField(index, "validFrom", e.target.value)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Model</label>
-                  <select className={inputClasses} value={period.tariffModel} onChange={(e) => updatePeriodField(index, "tariffModel", e.target.value as "single" | "dual")}>
-                    <option value="single">JT</option>
-                    <option value="dual">VT/NT</option>
-                  </select>
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>JT cijena</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.energyPriceSingleTariff} onChange={(e) => updatePeriodField(index, "energyPriceSingleTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>VT cijena</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.energyPriceHighTariff} onChange={(e) => updatePeriodField(index, "energyPriceHighTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>NT cijena</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.energyPriceLowTariff} onChange={(e) => updatePeriodField(index, "energyPriceLowTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Opskrbna</label>
-                  <input className={inputClasses} type="number" step="0.001" value={period.supplyFee} onChange={(e) => updatePeriodField(index, "supplyFee", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Dist JT</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.distributionSingleTariff} onChange={(e) => updatePeriodField(index, "distributionSingleTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Dist VT</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.distributionHighTariff} onChange={(e) => updatePeriodField(index, "distributionHighTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Dist NT</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.distributionLowTariff} onChange={(e) => updatePeriodField(index, "distributionLowTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Prij JT</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.transmissionSingleTariff} onChange={(e) => updatePeriodField(index, "transmissionSingleTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Prij VT</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.transmissionHighTariff} onChange={(e) => updatePeriodField(index, "transmissionHighTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Prij NT</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.transmissionLowTariff} onChange={(e) => updatePeriodField(index, "transmissionLowTariff", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Mjerna</label>
-                  <input className={inputClasses} type="number" step="0.001" value={period.meteringFee} onChange={(e) => updatePeriodField(index, "meteringFee", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>Solidarna</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.solidarityRate} onChange={(e) => updatePeriodField(index, "solidarityRate", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>OIE</label>
-                  <input className={inputClasses} type="number" step="0.000001" value={period.renewableEnergyRate} onChange={(e) => updatePeriodField(index, "renewableEnergyRate", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={fieldGroup}>
-                  <label className={labelClasses}>PDV</label>
-                  <input className={inputClasses} type="number" step="0.01" value={period.vatRate} onChange={(e) => updatePeriodField(index, "vatRate", parseFloat(e.target.value) || 0)} />
-                </div>
-                <div className={`${fieldGroup} justify-end`}>
-                  <label className={labelClasses}>
-                    <input type="checkbox" className="mr-1.5" checked={period.solidarityDiscount} onChange={(e) => updatePeriodField(index, "solidarityDiscount", e.target.checked)} />
-                    Popust sol.
-                  </label>
-                </div>
+            <section className="flex flex-col gap-4">
+              <h4 className={LABEL_CLASSES}>Povijest cijena</h4>
+              <p className={HELP_TEXT_CLASSES}>
+                Dodajte periode s različitim cijenama. Za mjesece bez definiranog perioda koriste se cijene iznad.
+              </p>
+              <div>{tariffPeriodEditors}</div>
+              <div>
+                <button type="button" className={SECONDARY_BUTTON_CLASSES} onClick={handleAddPeriod}>
+                  + Dodaj period
+                </button>
               </div>
-            </div>
-          </details>
-        ))}
-
-        <button
-          className="font-mono text-xs text-amber border border-amber/30 rounded-sm px-4 py-2 hover:bg-amber/10 transition-colors cursor-pointer"
-          onClick={handleAddPeriod}
-        >
-          + Dodaj period
-        </button>
+            </section>
+          </div>
+        </details>
       </div>
 
-      <div className="flex gap-3 flex-wrap mt-4 sm:mt-6">
-        <button className="bg-amber text-background border-none rounded-sm px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] hover:-translate-y-px active:translate-y-0" onClick={handleSave}>{saveButtonLabel}</button>
-        <button className="bg-transparent border border-border text-text rounded-sm px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:border-amber hover:text-amber hover:bg-transparent" onClick={handleReset}>Vrati zadano</button>
+      <div className="flex gap-4 flex-wrap items-center justify-between mt-4 sm:mt-6">
+        <span className="font-mono text-xs text-text-dim" role="status" aria-live="polite">{SAVE_STATUS_MESSAGES[saveStatus]}</span>
+        {resetControls}
       </div>
     </>
   );
