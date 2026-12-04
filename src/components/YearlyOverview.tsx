@@ -11,6 +11,8 @@ import { MONTH_NAMES } from "@/lib/config";
 interface YearlyOverviewProps {
   config: Config;
   onLoadMonth: (month: MonthSelection, forceRefresh?: boolean) => Promise<"ok" | "no-data" | "auth-error">;
+  /** Open a month on the dashboard — the main action of a month cell */
+  onOpenMonth: (month: MonthSelection) => void;
   /** Incremented whenever new data is cached, so the component re-fetches summaries */
   cacheRevision: number;
 }
@@ -25,7 +27,7 @@ function isFutureMonth(year: number, monthOneIndexed: number): boolean {
   return year > currentYear || (year === currentYear && monthOneIndexed > currentMonth);
 }
 
-export default function YearlyOverview({ config, onLoadMonth, cacheRevision }: YearlyOverviewProps) {
+export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cacheRevision }: YearlyOverviewProps) {
   const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
   const [summaries, setSummaries] = useState<(MonthSummary | null)[]>(Array(MONTHS_IN_YEAR).fill(null));
   const [cachedKeys, setCachedKeys] = useState<Set<string>>(new Set());
@@ -256,12 +258,15 @@ export default function YearlyOverview({ config, onLoadMonth, cacheRevision }: Y
   const currentYear = now.getFullYear();
   const currentMonthNumber = now.getMonth() + 1;
 
-  /* Month availability indicator: green = cached, gray = loadable, dim = future */
+  /* Month availability indicator: green = cached, gray = loadable, dim = future.
+     Clicking a month opens it on the dashboard; re-fetching is a separate, smaller
+     action because it costs an API round-trip and the user rarely wants it. */
   const monthStatusContent = (
     <div className="grid grid-cols-6 gap-2 sm:grid-cols-12">
       {Array.from({ length: MONTHS_IN_YEAR }, (_, index) => {
         const monthNumber = index + 1;
         const monthKey = `${selectedYear}-${String(monthNumber).padStart(2, "0")}`;
+        const monthLabel = `${MONTH_NAMES[monthNumber]} ${selectedYear}`;
         const hasCached = cachedKeys.has(monthKey);
         const isFuture = isFutureMonth(selectedYear, monthNumber);
         const isCurrentMonth = selectedYear === currentYear && monthNumber === currentMonthNumber;
@@ -276,26 +281,40 @@ export default function YearlyOverview({ config, onLoadMonth, cacheRevision }: Y
 
         /* Current month gets a highlight ring */
         const currentRing = isCurrentMonth ? " ring-1 ring-amber/50" : "";
+        const openCursorClass = isFuture ? "cursor-default" : "cursor-pointer hover:border-amber hover:text-amber";
+        const openTitle = isFuture ? "Budući mjesec" : `Otvori ${monthLabel}`;
+        const canRefresh = hasCached && !isFuture && !isLoadingAll && !isRefreshing;
 
-        /* Cached months can be clicked to refresh */
-        const isClickable = hasCached && !isFuture && !isLoadingAll && !isRefreshing;
+        /* Only cached months can be refreshed; others get loaded by "Učitaj sve" or on open */
+        const refreshButton = hasCached
+          ? (
+            <button
+              type="button"
+              className="absolute top-0 right-0 w-5 h-5 flex items-center justify-center rounded-sm bg-transparent border-none text-[0.7rem] leading-none text-text-dim cursor-pointer hover:text-amber disabled:cursor-wait disabled:opacity-40"
+              onClick={() => handleRefreshMonth(monthNumber)}
+              disabled={!canRefresh}
+              aria-label={`Osvježi ${monthLabel}`}
+              title={`Osvježi ${monthLabel}`}
+            >
+              &#8635;
+            </button>
+          )
+          : null;
+        const cellLabel = isRefreshing ? "..." : MONTH_NAMES[monthNumber];
 
         return (
-          <button
-            key={monthKey}
-            className={`text-center py-2 rounded-sm border font-mono text-[0.6rem] uppercase tracking-wide transition-all duration-150 ${cellStyle}${currentRing} ${isClickable ? "cursor-pointer hover:border-amber hover:text-amber" : "cursor-default"}`}
-            onClick={isClickable ? () => handleRefreshMonth(monthNumber) : undefined}
-            disabled={!isClickable}
-            title={
-              isFuture
-                ? "Budući mjesec"
-                : hasCached
-                  ? "Klik za osvježavanje"
-                  : "Nije učitano"
-            }
-          >
-            {isRefreshing ? "..." : MONTH_NAMES[monthNumber]}
-          </button>
+          <div key={monthKey} className="relative">
+            <button
+              type="button"
+              className={`w-full text-center py-2 rounded-sm border font-mono text-[0.6rem] uppercase tracking-wide transition-all duration-150 ${cellStyle}${currentRing} ${openCursorClass}`}
+              onClick={() => onOpenMonth({ month: monthNumber, year: selectedYear })}
+              disabled={isFuture}
+              title={openTitle}
+            >
+              {cellLabel}
+            </button>
+            {refreshButton}
+          </div>
         );
       })}
     </div>
