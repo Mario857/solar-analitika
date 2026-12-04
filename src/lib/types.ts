@@ -326,6 +326,8 @@ export interface CachedMonthData {
   sortedDays: string[];
   hasConsumption: boolean;
   hasFusionSolar: boolean;
+  /** Version of the processing logic that produced this entry; absent on the oldest entries */
+  schemaVersion?: number;
 }
 
 /** Summary for one month used in the yearly overview */

@@ -4,6 +4,26 @@ const DB_NAME = "solar-analitika-cache";
 const DB_VERSION = 1;
 const STORE_NAME = "monthly-data";
 
+/** Bump when processing changes in a way that makes older cached months wrong.
+    2: readings are bucketed by interval start, future padding is dropped. */
+export const CACHE_SCHEMA_VERSION = 2;
+
+/** HEP publishes readings with a delay, so a month is only final a couple of days after it ends */
+const MONTH_FINAL_AFTER_DAYS = 2;
+
+/**
+ * A cached month is stale when it was processed by older logic, or when it was
+ * fetched before the month was complete — a month cached on its last afternoon
+ * otherwise stays short of its final evening forever.
+ */
+export function isCachedMonthStale(cached: CachedMonthData): boolean {
+  if (cached.schemaVersion !== CACHE_SCHEMA_VERSION) return true;
+  const year = parseInt(cached.monthKey.slice(0, 4));
+  const month = parseInt(cached.monthKey.slice(5, 7));
+  const monthFinalAt = new Date(year, month, 1 + MONTH_FINAL_AFTER_DAYS);
+  return new Date(cached.cachedAt).getTime() < monthFinalAt.getTime();
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);

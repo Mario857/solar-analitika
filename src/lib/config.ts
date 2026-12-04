@@ -2,10 +2,11 @@ import { Config, TariffPrices } from "@/lib/types";
 
 export const DEFAULTS: Config = {
   token: "",
-  meter: "0600171220",
+  /* Empty so a new user never analyses someone else's meter by default */
+  meter: "",
   tariffModel: "single",
   fusionSolarCookie: "",
-  fusionSolarStation: "NE=193510122",
+  fusionSolarStation: "",
   fusionSolarSubdomain: "uni004eu5",
   /* Jedinstvena tarifa from HEP Opskrba invoice 5/2026 (HEPI plavi) */
   energyPriceSingleTariff: 0.073059,
@@ -13,11 +14,12 @@ export const DEFAULTS: Config = {
   energyPriceLowTariff: 0.047688,
   supplyFee: 0.982,
   distributionSingleTariff: 0.037608,
-  distributionHighTariff: 0.042249,
-  distributionLowTariff: 0.020727,
+  /* Bijeli network items per HERA decisions for 2026 (NN 150/2025) */
+  distributionHighTariff: 0.044446,
+  distributionLowTariff: 0.020514,
   transmissionSingleTariff: 0.014716,
-  transmissionHighTariff: 0.016531,
-  transmissionLowTariff: 0.008108,
+  transmissionHighTariff: 0.021256,
+  transmissionLowTariff: 0.008175,
   meteringFee: 1.983,
   solidarityRate: 0.003982,
   solidarityDiscount: true,

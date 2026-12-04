@@ -50,7 +50,7 @@ import {
   computeMonthSummary,
   toMonthPrefix,
 } from "@/lib/calculations";
-import { getCachedMonth, setCachedMonth, getAllCachedMonthKeys } from "@/lib/cache";
+import { getCachedMonth, setCachedMonth, getAllCachedMonthKeys, isCachedMonthStale, CACHE_SCHEMA_VERSION } from "@/lib/cache";
 import {
   ViewId,
   parseNavigationSearch, buildNavigationSearch, writeNavigationToUrl,
@@ -255,12 +255,14 @@ export default function Home() {
 
     async function fetchWeather() {
       /* Past months come from the archive endpoint, so only the future needs
-         clamping — Open-Meteo forecasts about 16 days ahead. */
+         clamping. Open-Meteo forecasts 16 days counting today, so the last
+         day it accepts is today + 15; one day more and the whole request fails,
+         so stay a day inside it (the server clock is UTC). */
       const today = new Date();
       const monthStart = new Date(selectedMonth.year, selectedMonth.month - 1, 1);
       const monthEnd = new Date(selectedMonth.year, selectedMonth.month, 0);
       const maxFuture = new Date(today);
-      maxFuture.setDate(maxFuture.getDate() + 16);
+      maxFuture.setDate(maxFuture.getDate() + 14);
 
       const clampedEnd = monthEnd > maxFuture ? maxFuture : monthEnd;
       if (monthStart > clampedEnd) return;
@@ -465,6 +467,7 @@ export default function Home() {
       sortedDays: days,
       hasConsumption: hasConsumptionData,
       hasFusionSolar: hasFusionSolarData,
+      schemaVersion: CACHE_SCHEMA_VERSION,
     };
 
     await setCachedMonth(cached);
@@ -497,7 +500,9 @@ export default function Home() {
       /* "YYYY-MM" keys compare chronologically; HEP has nothing for future months */
       const isFutureMonth = monthKey > currentMonthKey;
       const canAutoFetch = !isFutureMonth && getValidCachedHepToken() !== "";
-      const shouldRefreshInBackground = cached !== null && monthKey === currentMonthKey;
+      /* The current month grows daily; a stale month was cached before it was
+         complete or by older processing logic. Both are shown, then replaced. */
+      const shouldRefreshInBackground = cached !== null && (monthKey === currentMonthKey || isCachedMonthStale(cached));
 
       if (cached) {
         applyCachedData(cached);
@@ -543,6 +548,32 @@ export default function Home() {
     loadSelectedMonth();
     return () => { cancelled = true; };
   }, [selectedMonth]);
+
+  /* Months cached before they were complete (or by older processing) feed the
+     yearly view, ROI and degradation even when never opened again — so refresh
+     them once per visit, quietly, whenever a valid token allows it. */
+  useEffect(() => {
+    let cancelled = false;
+    async function refreshStaleMonths() {
+      if (getValidCachedHepToken() === "") return;
+      const currentMonthKey = toMonthPrefix(getCurrentMonthSelection());
+      const cachedKeys = await getAllCachedMonthKeys();
+      let refreshedCount = 0;
+      for (const cachedKey of cachedKeys) {
+        if (cancelled) return;
+        /* The month in progress is refreshed whenever it is opened */
+        if (cachedKey >= currentMonthKey) continue;
+        const cached = await getCachedMonth(cachedKey);
+        if (!cached || !isCachedMonthStale(cached)) continue;
+        const month: MonthSelection = { year: parseInt(cachedKey.slice(0, 4)), month: parseInt(cachedKey.slice(5, 7)) };
+        const fetched = await fetchMonthWithCachedToken(month);
+        if (fetched) refreshedCount++;
+      }
+      if (!cancelled && refreshedCount > 0) setCacheRevision((previous) => previous + 1);
+    }
+    refreshStaleMonths();
+    return () => { cancelled = true; };
+  }, []);
 
   /** Login to HEP and return a fresh token, or null on failure.
       The setup wizard passes its credentials directly — state set in the same

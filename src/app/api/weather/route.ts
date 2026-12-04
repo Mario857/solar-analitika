@@ -12,6 +12,8 @@ const OPEN_METEO_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive";
 
 /** Days back beyond which the forecast endpoint stops returning real data */
 const FORECAST_PAST_WINDOW_DAYS = 60;
+/** Last day ahead the forecast endpoint accepts (16 days counting today; one spare for server time zone) */
+const FORECAST_FUTURE_WINDOW_DAYS = 14;
 /** HEP meter timestamps are Croatian local time — irradiance must bucket the same way */
 const TIME_ZONE = "Europe/Zagreb";
 
@@ -56,13 +58,23 @@ export async function GET(request: NextRequest) {
     const latitude = params.get("latitude");
     const longitude = params.get("longitude");
     const startDate = params.get("start_date");
-    const endDate = params.get("end_date");
+    const requestedEndDate = params.get("end_date");
 
     if (!latitude || !longitude) {
       return NextResponse.json({ error: "Missing latitude/longitude" }, { status: 400 });
     }
-    if (!startDate || !endDate) {
+    if (!startDate || !requestedEndDate) {
       return NextResponse.json({ error: "Missing start_date/end_date" }, { status: 400 });
+    }
+
+    /* Open-Meteo rejects the whole request when the range runs past its forecast
+       horizon (16 days counting today), so one day too many used to lose every day. */
+    const forecastCeiling = new Date();
+    forecastCeiling.setDate(forecastCeiling.getDate() + FORECAST_FUTURE_WINDOW_DAYS);
+    const forecastCeilingKey = toDateKey(forecastCeiling);
+    const endDate = requestedEndDate > forecastCeilingKey ? forecastCeilingKey : requestedEndDate;
+    if (startDate > endDate) {
+      return NextResponse.json({ error: "Range is beyond the forecast horizon" }, { status: 400 });
     }
 
     /* Split the range at the point where the forecast endpoint stops having data */

@@ -11,6 +11,11 @@ export default function Header({ meter, isSettingsOpen, onOpenSettings }: Header
     ? "border-amber text-amber bg-surface-2"
     : "border-border text-text-dim bg-transparent hover:text-amber hover:border-amber";
 
+  /* No badge before a meter is configured — "OMM" alone reads as broken */
+  const meterBadge = meter
+    ? <span className="font-mono text-xs text-text-dim bg-surface-2 px-3 py-1.5 rounded-2xl border border-border">OMM {meter}</span>
+    : null;
+
   return (
     <div className="flex items-center justify-between flex-wrap gap-5">
       <div className="flex items-center gap-4">
@@ -20,7 +25,7 @@ export default function Header({ meter, isSettingsOpen, onOpenSettings }: Header
         </h1>
       </div>
       <div className="flex gap-3 items-center flex-wrap">
-        <span className="font-mono text-xs text-text-dim bg-surface-2 px-3 py-1.5 rounded-2xl border border-border">OMM {meter}</span>
+        {meterBadge}
         <button
           type="button"
           aria-label="Postavke"

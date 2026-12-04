@@ -33,6 +33,18 @@ import { resolveTariff } from "@/lib/config";
 
 const HOURS_IN_DAY = 24;
 const QUARTER_HOUR_FACTOR = 0.25;
+const QUARTER_HOUR_MS = 15 * 60 * 1000;
+
+/**
+ * HEP stamps each 15-minute reading with the END of its interval: a month runs
+ * from "01T00:15" to "01T00:00" of the next month. Bucketing by that stamp puts
+ * the last quarter-hour of every day (and month) on the following day, and
+ * shifts the VT/NT boundary by 15 minutes — so everything is keyed by the
+ * interval START instead.
+ */
+function toIntervalStart(recordTimestamp: string): Date {
+  return new Date(new Date(recordTimestamp).getTime() - QUARTER_HOUR_MS);
+}
 /** The battery simulation steps one hour at a time, so kW × this = kWh per step */
 const HOURS_PER_STEP = 1;
 
@@ -88,7 +100,8 @@ export function formatMonthForApi(selection: MonthSelection): string {
 export function processHEPRecords(
   generationRecords: HEPMeterRecord[],
   consumptionRecords: HEPMeterRecord[],
-  selectedMonth: MonthSelection
+  selectedMonth: MonthSelection,
+  now: Date = new Date()
 ): {
   dailyData: Record<string, DailyEnergyData>;
   hourlyData: Record<string, Record<number, HourlySample>>;
@@ -121,8 +134,13 @@ export function processHEPRecords(
     }
   }
 
+  /* For the month in progress HEP pads the rest of the month with zero readings.
+     Those are not measurements — keeping them invents "zero production" days. */
+  const nowMs = now.getTime();
+
   for (const record of generationRecords) {
-    const timestamp = new Date(record.Datum);
+    const timestamp = toIntervalStart(record.Datum);
+    if (timestamp.getTime() > nowMs) continue;
     const dateKey = formatLocalDateKey(timestamp);
     if (!dateKey.startsWith(monthPrefix)) continue;
 
@@ -150,7 +168,8 @@ export function processHEPRecords(
   }
 
   for (const record of consumptionRecords) {
-    const timestamp = new Date(record.Datum);
+    const timestamp = toIntervalStart(record.Datum);
+    if (timestamp.getTime() > nowMs) continue;
     const dateKey = formatLocalDateKey(timestamp);
     if (!dateKey.startsWith(monthPrefix)) continue;
 

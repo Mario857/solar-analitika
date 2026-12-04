@@ -137,6 +137,16 @@ function buildMetrics(
 ): Record<MetricId, MetricDefinition> {
   const { sortedDays, dailyData, derived, bill, billWithoutSolar, hasFusionSolar, hasConsumption } = props;
   const currentDays = sortedDays.length;
+  /* A month still in progress shows month-to-date money, not a monthly figure —
+     and its bill already carries the full fixed monthly fees. */
+  const daysInSelectedMonth = new Date(props.selectedMonth.year, props.selectedMonth.month, 0).getDate();
+  const isPartialMonth = currentDays < daysInSelectedMonth;
+  const savingsSubtitle = isPartialMonth
+    ? `€ do sada (${currentDays}/${daysInSelectedMonth} dana)`
+    : "€/mj u odnosu na račun bez solara";
+  const billSubtitle = isPartialMonth
+    ? `€ s PDV do sada (${currentDays}/${daysInSelectedMonth} dana)`
+    : "€ s PDV";
   const previousSummary = previousMonth?.summary ?? null;
   const previousDays = previousSummary?.analyzedDays ?? 0;
   const hasPreviousConsumption = previousMonth?.hasConsumption ?? false;
@@ -187,7 +197,7 @@ function buildMetrics(
       label: "Ušteda",
       isAvailable: hasBill,
       value: savings.toFixed(0),
-      subtitle: "€/mj u odnosu na račun bez solara",
+      subtitle: savingsSubtitle,
       missingReason: MISSING_CONSUMPTION_REASON,
       colorClass: "accent-green",
       comparison: compareWith(savings, previousSavings, true, "eur"),
@@ -197,7 +207,7 @@ function buildMetrics(
       label: "Račun",
       isAvailable: hasBill,
       value: billTotal.toFixed(2),
-      subtitle: "€ s PDV",
+      subtitle: billSubtitle,
       missingReason: MISSING_CONSUMPTION_REASON,
       colorClass: "accent-purple",
       comparison: compareWith(billTotal, previousBill, false, "eur"),
