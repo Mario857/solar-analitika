@@ -7,6 +7,7 @@ import { Config, MonthSelection, MonthSummary } from "@/lib/types";
 import { computeMonthSummary } from "@/lib/calculations";
 import { getCachedMonth, getAllCachedMonthKeys } from "@/lib/cache";
 import { MONTH_NAMES } from "@/lib/config";
+import { YEARLY_AUTH_ERROR_MESSAGE, describeNoDataForMonth, describeYearlyLoadFailure } from "@/lib/errorMessages";
 
 interface YearlyOverviewProps {
   config: Config;
@@ -95,7 +96,7 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
         const result = await onLoadMonth(month);
 
         if (result === "auth-error") {
-          setErrorMessage("Greška prijave — prijavite se prvo na Postavkama");
+          setErrorMessage(YEARLY_AUTH_ERROR_MESSAGE);
           setLoadingProgress("");
           setIsLoadingAll(false);
           return;
@@ -117,7 +118,7 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
     const summaryText = summaryParts.length > 0 ? summaryParts.join(", ") : "Sve učitano";
 
     if (failedMonths.length > 0) {
-      setErrorMessage(`Greška pri učitavanju: ${failedMonths.join(", ")}`);
+      setErrorMessage(describeYearlyLoadFailure(failedMonths.join(", ")));
     }
 
     setLoadingProgress(summaryText);
@@ -133,12 +134,12 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
     try {
       const result = await onLoadMonth(month, true);
       if (result === "auth-error") {
-        setErrorMessage("Greška prijave — prijavite se prvo na Postavkama");
+        setErrorMessage(YEARLY_AUTH_ERROR_MESSAGE);
       } else if (result === "no-data") {
-        setErrorMessage(`Nema podataka za ${MONTH_NAMES[monthNumber]} ${selectedYear}`);
+        setErrorMessage(describeNoDataForMonth(`${MONTH_NAMES[monthNumber]} ${selectedYear}`).message);
       }
     } catch {
-      setErrorMessage(`Greška pri osvježavanju ${MONTH_NAMES[monthNumber]} ${selectedYear}`);
+      setErrorMessage(describeYearlyLoadFailure(`${MONTH_NAMES[monthNumber]} ${selectedYear}`));
     }
 
     setRefreshingMonth(null);
@@ -450,7 +451,7 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
       {cachedCount === 0 && (
         <div className={sectionBox}>
           <p className={noteText}>
-            Nema podataka za {selectedYear}. Analizirajte mjesece na Postavkama ili kliknite &quot;Učitaj sve&quot; iznad.
+            Nema podataka za {selectedYear}. Kliknite &quot;Učitaj sve&quot; iznad ili otvorite mjesec i kliknite Analiziraj.
           </p>
         </div>
       )}

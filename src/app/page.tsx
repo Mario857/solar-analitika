@@ -18,8 +18,18 @@ import {
   saveConfig, resetConfig, resolveTariff,
   subscribeToConfig, getConfigSnapshot, getServerConfigSnapshot,
   loadCachedTokens, saveCachedHepToken, saveCachedFsCookie,
-  HEP_API_BASE, FUSION_SOLAR_API,
+  HEP_API_BASE, FUSION_SOLAR_API, MONTH_NAMES,
 } from "@/lib/config";
+import {
+  FriendlyError,
+  HttpStatusError,
+  StatusMessage,
+  describeError,
+  describeFusionSolarNoData,
+  describeMissingHepCredentials,
+  describeNoDataForMonth,
+  toErrorStatus,
+} from "@/lib/errorMessages";
 import {
   processHEPRecords,
   parseFusionSolarResponse,
@@ -69,15 +79,10 @@ import SystemEfficiencyPanel from "@/components/SystemEfficiencyPanel";
 import DegradationPanel from "@/components/DegradationPanel";
 import MonthComparison from "@/components/MonthComparison";
 import AiChat from "@/components/AiChat";
+import StatusLine from "@/components/StatusLine";
 
 /** How many months the month picker shows at once */
 const MONTH_WINDOW_SIZE = 6;
-
-const STATUS_COLOR_MAP: Record<string, string> = {
-  err: "text-red",
-  ok: "text-green",
-  cached: "text-cyan",
-};
 
 /** Everything the dashboard renders for one month — always replaced as a unit */
 interface MonthDataset {
@@ -97,11 +102,6 @@ const EMPTY_DATASET: MonthDataset = {
   hasConsumption: false,
   hasFusionSolar: false,
 };
-
-/** A caught value is `unknown` — narrow it instead of asserting it is an Error */
-function toErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 /** Local "YYYY-MM-DD" — toISOString would shift the date across the UTC boundary */
 function toLocalDateKey(date: Date): string {
@@ -157,7 +157,7 @@ export default function Home() {
   );
 
   const [isLoading, setIsLoading] = useState(false);
-  const [status, setStatus] = useState({ text: "Unesite tokene u Postavkama", cls: "" });
+  const [status, setStatus] = useState<StatusMessage>({ text: "Unesite tokene u Postavkama", cls: "" });
   const [isCached, setIsCached] = useState(false);
 
   /* One state object rather than refs: the data and the day index that indexes it
@@ -174,7 +174,10 @@ export default function Home() {
   /* Why HEP last failed (bad login, or an HTTP error from the data endpoint).
      Without this the generic "Nema podataka" hides the real cause — e.g. when
      HEP retired the /v1 path and every call started answering 405. */
-  const lastHepFailureMessageRef = useRef<string | null>(null);
+  const lastHepFailureRef = useRef<FriendlyError | null>(null);
+  /* FusionSolar is optional, so its failures never stop the analysis — but
+     without remembering why, the user only ever saw "FS —" with no next step. */
+  const lastFusionSolarFailureRef = useRef<FriendlyError | null>(null);
 
   /* Track a cache revision counter so YearlyOverview can react to new cached data */
   const [cacheRevision, setCacheRevision] = useState(0);
@@ -351,7 +354,7 @@ export default function Home() {
     });
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`HEP ${direction}: ${response.status}: ${errorText.slice(0, 100)}`);
+      throw new HttpStatusError(response.status, `HEP ${direction}: ${response.status}: ${errorText.slice(0, 100)}`);
     }
     return response.json();
   }
@@ -367,11 +370,11 @@ export default function Home() {
     });
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`FS: ${response.status}: ${errorText.slice(0, 100)}`);
+      throw new HttpStatusError(response.status, `FS: ${response.status}: ${errorText.slice(0, 100)}`);
     }
     const data = await response.json();
     if (data.failCode === 407 || data.failCode === 305 || data.failCode === 302) {
-      throw new Error("FS session expired — refresh cookie");
+      throw new Error(`FS failCode ${data.failCode}: session expired — refresh cookie`);
     }
     return data;
   }
@@ -389,7 +392,7 @@ export default function Home() {
     const formattedMonth = formatMonthForApi(month);
 
     /* A fetch that gets this far supersedes any earlier login complaint */
-    lastHepFailureMessageRef.current = null;
+    lastHepFailureRef.current = null;
 
     let generationRecords: HEPMeterRecord[];
     let consumptionRecords: HEPMeterRecord[] = [];
@@ -397,7 +400,7 @@ export default function Home() {
     try {
       generationRecords = await fetchHEPData(hepToken, currentConfig.meter, formattedMonth, "R");
     } catch (error) {
-      lastHepFailureMessageRef.current = toErrorMessage(error);
+      lastHepFailureRef.current = describeError("hep-data", error);
       return null;
     }
 
@@ -417,8 +420,10 @@ export default function Home() {
         const fusionSolarResponse = await fetchFusionSolarData(fsCookie, currentConfig.fusionSolarStation, month);
         fusionSolarData = parseFusionSolarResponse(fusionSolarResponse, month);
         hasFusionSolarData = Object.keys(fusionSolarData).length > 0;
-      } catch {
-        /* FusionSolar fetch failed — continue without it */
+        lastFusionSolarFailureRef.current = hasFusionSolarData ? null : describeFusionSolarNoData();
+      } catch (error) {
+        /* FusionSolar fetch failed — continue without it, but remember why */
+        lastFusionSolarFailureRef.current = describeError("fs-data", error);
       }
     }
 
@@ -462,20 +467,20 @@ export default function Home() {
         saveCachedHepToken(loginResult.token);
         /* Persist token in config so it's visible in Settings */
         saveConfig({ ...config, token: loginResult.token });
-        lastHepFailureMessageRef.current = null;
+        lastHepFailureRef.current = null;
         return loginResult.token;
       }
-      setHepFailure(`HEP prijava: ${loginResult.error || "neuspjeh"}`);
+      setHepFailure(describeError("hep-login", `HEP prijava: ${loginResult.error || "neuspjeh"}`, { status: loginResponse.status }));
     } catch (error) {
-      setHepFailure(`HEP prijava: ${toErrorMessage(error)}`);
+      setHepFailure(describeError("hep-login", error));
     }
     return null;
   }
 
   /** Show why HEP failed and keep it, so a later fallback cannot bury the cause */
-  function setHepFailure(message: string) {
-    lastHepFailureMessageRef.current = message;
-    setStatus({ text: message, cls: "err" });
+  function setHepFailure(failure: FriendlyError) {
+    lastHepFailureRef.current = failure;
+    setStatus(toErrorStatus(failure));
   }
 
   /** Login to FusionSolar and return a fresh cookie, or null on failure */
@@ -499,10 +504,13 @@ export default function Home() {
         saveCachedFsCookie(loginResult.cookie);
         /* Persist cookie in config so it's visible in Settings */
         saveConfig({ ...config, fusionSolarCookie: loginResult.cookie });
+        lastFusionSolarFailureRef.current = null;
         return loginResult.cookie;
       }
-    } catch {
-      /* FS login failed — continue without it */
+      lastFusionSolarFailureRef.current = describeError("fs-login", `FusionSolar prijava: ${loginResult.error || "neuspjeh"}`, { status: loginResponse.status });
+    } catch (error) {
+      /* FS login failed — continue without it, but keep the reason for the warning */
+      lastFusionSolarFailureRef.current = describeError("fs-login", error);
     }
     return null;
   }
@@ -539,7 +547,8 @@ export default function Home() {
     }
 
     if (!hepToken) {
-      setStatus({ text: "HEP: unesite korisničke podatke ili token u Postavkama", cls: "err" });
+      /* A rejected login explains more than the generic "enter credentials" */
+      setStatus(toErrorStatus(lastHepFailureRef.current ?? describeMissingHepCredentials()));
       return null;
     }
 
@@ -574,6 +583,9 @@ export default function Home() {
   async function handleAnalyze() {
     setIsLoading(true);
     setIsCached(false);
+    /* Stale reasons from an earlier run must not leak into this one */
+    lastHepFailureRef.current = null;
+    lastFusionSolarFailureRef.current = null;
 
     const tokens = await resolveTokens();
     if (!tokens) {
@@ -600,8 +612,9 @@ export default function Home() {
     if (!cached) {
       /* A recorded HEP failure is the real cause; a clean run that simply found
          no records for the month is the only case that deserves "Nema podataka". */
-      const failureMessage = lastHepFailureMessageRef.current ?? "Nema podataka";
-      setStatus({ text: failureMessage, cls: "err" });
+      const monthLabel = `${MONTH_NAMES[selectedMonth.month]} ${selectedMonth.year}`;
+      const failure = lastHepFailureRef.current ?? describeNoDataForMonth(monthLabel);
+      setStatus(toErrorStatus(failure));
       setIsLoading(false);
       return;
     }
@@ -611,7 +624,9 @@ export default function Home() {
     setCacheRevision((prev) => prev + 1);
 
     const finalStatus = `HEP ✓ ${cached.hasFusionSolar ? "FusionSolar ✓" : "FS —"}`;
-    setStatus({ text: finalStatus, cls: "ok" });
+    /* HEP data is enough for the dashboard; a FusionSolar problem is only a warning */
+    const fusionSolarWarning = cached.hasFusionSolar ? null : lastFusionSolarFailureRef.current;
+    setStatus({ text: finalStatus, cls: "ok", warning: fusionSolarWarning });
     setIsLoading(false);
   }
 
@@ -707,8 +722,6 @@ export default function Home() {
   const roiAnalysis = hasData && hasConsumption && measuredSavings > 0 && config.systemCostEur > 0
     ? calculateRoi(measuredSavings, selectedMonth, config.systemCostEur, config.installationDate, measuredMonthSavings)
     : null;
-
-  const statusColorClass = STATUS_COLOR_MAP[status.cls] || "text-text-dim";
 
   const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
   const sectionHeading = "font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-4";
@@ -865,10 +878,12 @@ export default function Home() {
         >
           {analyzeButtonLabel}
         </button>
-        <div className={`flex items-center gap-2 font-mono text-xs min-h-5 ${statusColorClass} ${isLoading ? "loading" : ""}`}>
-          <div className="spinner" />
-          <span>{status.text}</span>
-        </div>
+        <StatusLine
+          status={status}
+          isLoading={isLoading}
+          onOpenSettings={handleOpenSettings}
+          onRetry={handleAnalyze}
+        />
       </div>
     </div>
   ) : null;
