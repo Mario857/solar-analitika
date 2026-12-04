@@ -84,7 +84,8 @@ src/
 ## Domain Context
 - **HEP** = Hrvatska elektroprivreda (Croatian electricity provider)
 - **FusionSolar** = Huawei solar inverter monitoring platform
-- **Net billing** = Croatian solar billing model (feed-in offsets consumption)
+- **Net metering** (neto mjerenje) = billing model for households connected before 1 Jan 2026 (feed-in offsets consumption 1:1, surplus bought)
+- **Net billing** (neto obračun) = billing model for households connected from 1 Jan 2026 (all grid import charged in full, all feed-in bought at a fraction of the energy price)
 - **VT/NT** = Visa/Niza tarifa (high/low tariff periods)
 - **JT** = Jednotarifni (single tariff model)
 - **OIE** = Obnovljivi izvori energije (renewable energy surcharge)

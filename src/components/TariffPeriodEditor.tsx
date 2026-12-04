@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { TariffPeriod } from "@/lib/types";
+import { DEFAULT_SURPLUS_PRICE_FACTORS, parseBillingModel } from "@/lib/config";
+import SurplusPriceFactorField from "@/components/SurplusPriceFactorField";
 import TariffPriceFields, { getEnergyFieldKeys, getNetworkFieldKeys, parseTariffModel } from "@/components/TariffPriceFields";
 import {
   CHECKBOX_LABEL_CLASSES,
@@ -33,6 +35,13 @@ export default function TariffPeriodEditor({ idPrefix, period, periodNumber, onF
   const handleConfirmDelete = () => {
     setIsConfirmingDelete(false);
     onDelete();
+  };
+
+  /* Same rule as the main setting: a different model means a different typical buy-back price */
+  const handleBillingModelChange = (selectedValue: string) => {
+    const billingModel = parseBillingModel(selectedValue);
+    onFieldChange("billingModel", billingModel);
+    onFieldChange("surplusPriceFactor", DEFAULT_SURPLUS_PRICE_FACTORS[billingModel]);
   };
 
   const deleteControls = isConfirmingDelete ? (
@@ -67,8 +76,21 @@ export default function TariffPeriodEditor({ idPrefix, period, periodNumber, onF
               <option value="dual">Dvotarifni (VT/NT)</option>
             </select>
           </div>
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={`${idPrefix}-billing-model`} className={LABEL_CLASSES}>Model obračuna</label>
+            <select id={`${idPrefix}-billing-model`} className={INPUT_CLASSES} value={period.billingModel} onChange={(event) => handleBillingModelChange(event.target.value)}>
+              <option value="netMetering">Priključeni prije 1.1.2026. (neto mjerenje)</option>
+              <option value="netBilling">Priključeni od 1.1.2026. (neto obračun)</option>
+            </select>
+          </div>
         </div>
         <TariffPriceFields idPrefix={idPrefix} prices={period} fieldKeys={fieldKeys} onFieldChange={onFieldChange} />
+        <SurplusPriceFactorField
+          idPrefix={idPrefix}
+          billingModel={period.billingModel}
+          surplusPriceFactor={period.surplusPriceFactor}
+          onSurplusPriceFactorChange={(surplusPriceFactor) => onFieldChange("surplusPriceFactor", surplusPriceFactor)}
+        />
         <label className={CHECKBOX_LABEL_CLASSES}>
           <input type="checkbox" className="size-4" checked={period.solidarityDiscount} onChange={(event) => onFieldChange("solidarityDiscount", event.target.checked)} />
           Oslobođenje od solidarne naknade

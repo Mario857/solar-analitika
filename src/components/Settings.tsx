@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useId, useState, FormEvent } from "react";
-import { Config, SessionCredentials, TariffPeriod } from "@/lib/types";
-import { DEFAULTS } from "@/lib/config";
+import { BillingModel, Config, SessionCredentials, TariffPeriod } from "@/lib/types";
+import { DEFAULTS, DEFAULT_SURPLUS_PRICE_FACTORS } from "@/lib/config";
+import BillingModelChoice from "@/components/BillingModelChoice";
 import DecimalInput from "@/components/DecimalInput";
 import LocationPicker from "@/components/LocationPicker";
+import SurplusPriceFactorField from "@/components/SurplusPriceFactorField";
 import TariffPeriodEditor from "@/components/TariffPeriodEditor";
 import TariffPriceFields, { NumericTariffKey, getEnergyFieldKeys, getNetworkFieldKeys, parseTariffModel } from "@/components/TariffPriceFields";
 import {
@@ -95,6 +97,16 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
     updateField(key, value);
   };
 
+  /* The two models have different typical buy-back prices, so switching resets the
+     factor to the new model's default instead of silently keeping the old one. */
+  const handleBillingModelChange = (billingModel: BillingModel) => {
+    updateConfig((previous) => ({
+      ...previous,
+      billingModel,
+      surplusPriceFactor: DEFAULT_SURPLUS_PRICE_FACTORS[billingModel],
+    }));
+  };
+
   const handleLocationChange = (latitude: number, longitude: number) => {
     updateConfig((previous) => ({ ...previous, latitude, longitude }));
   };
@@ -129,6 +141,9 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
       validFrom: new Date().toISOString().slice(0, 10),
       label: "",
       tariffModel: localConfig.tariffModel,
+      /* A household does not change billing model with a price change, so a new period starts on the current one */
+      billingModel: localConfig.billingModel,
+      surplusPriceFactor: localConfig.surplusPriceFactor,
       energyPriceSingleTariff: DEFAULTS.energyPriceSingleTariff,
       energyPriceHighTariff: DEFAULTS.energyPriceHighTariff,
       energyPriceLowTariff: DEFAULTS.energyPriceLowTariff,
@@ -356,6 +371,9 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
             <option value="dual">HEPI Bijeli (dvotarifni)</option>
           </select>
         </div>
+        <div className="mt-4">
+          <BillingModelChoice idPrefix={fieldId("billing")} billingModel={localConfig.billingModel} onBillingModelChange={handleBillingModelChange} />
+        </div>
         <div className="mt-2 flex flex-col gap-1">
           {tariffHoursNote}
           <p className={HELP_TEXT_CLASSES}>
@@ -364,11 +382,17 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
         </div>
 
         <details className="mt-4 border-t border-border pt-2">
-          <summary className={DETAILS_SUMMARY_CLASSES}>Napredno — cijene, naknade i povijest cijena</summary>
+          <summary className={DETAILS_SUMMARY_CLASSES}>Napredno — cijene, otkup, naknade i povijest cijena</summary>
           <div className="flex flex-col gap-6 mt-4">
             <section className="flex flex-col gap-4">
               <h4 className={LABEL_CLASSES}>Cijena energije (bez PDV-a)</h4>
               <TariffPriceFields idPrefix={fieldId("energy")} prices={localConfig} fieldKeys={getEnergyFieldKeys(localConfig.tariffModel)} onFieldChange={updateTariffPrice} />
+              <SurplusPriceFactorField
+                idPrefix={fieldId("main")}
+                billingModel={localConfig.billingModel}
+                surplusPriceFactor={localConfig.surplusPriceFactor}
+                onSurplusPriceFactorChange={(surplusPriceFactor) => updateField("surplusPriceFactor", surplusPriceFactor)}
+              />
             </section>
 
             <section className="flex flex-col gap-4">

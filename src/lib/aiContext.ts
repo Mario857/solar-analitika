@@ -69,18 +69,24 @@ function buildMonthTotalsSection(derived: DerivedMonthlyData): string {
 }
 
 function buildBillSection(bill: BillBreakdown, billWithoutSolar: number | null): string {
+  /* The kWh fields mean different things per billing model, so the model is told which one applies */
+  const billingModelLine =
+    bill.billingModel === "netBilling"
+      ? "billing model: NET BILLING (neto obracun, connected from 1 Jan 2026) - all per-kWh items are charged on total grid import with no netting; all delivered energy is bought by the supplier at a fraction of the energy price"
+      : "billing model: NET METERING (neto mjerenje, connected before 1 Jan 2026) - monthly feed-in offsets grid import kWh-for-kWh on every per-kWh item incl. network fees; only the surplus is bought by the supplier";
   const lines = [
+    billingModelLine,
     `energy cost: ${round(bill.energyCost)} EUR`,
     `network cost (distribution + transmission): ${round(bill.networkCost)} EUR`,
     `solidarity surcharge: ${round(bill.solidarityCost)} EUR`,
     `OIE renewable surcharge: ${round(bill.renewableEnergyCost)} EUR`,
     `fixed costs (supply + metering): ${round(bill.fixedCosts)} EUR`,
     `subtotal: ${round(bill.subtotal)} EUR; VAT: ${round(bill.vatAmount)} EUR; invoice total: ${round(bill.total)} EUR`,
-    `net billed energy after feed-in offset: ${round(bill.netBilledKwh)} kWh (consumed ${round(bill.totalConsumedKwh)} kWh, feed-in ${round(bill.totalFeedInKwh)} kWh)`,
+    `billed energy (net of feed-in under net metering, total import under net billing): ${round(bill.netBilledKwh)} kWh (consumed ${round(bill.totalConsumedKwh)} kWh, feed-in ${round(bill.totalFeedInKwh)} kWh)`,
     /* Under dual tariff each band nets separately, so the net is not consumed - feed-in */
-    `net billed by tariff band: VT ${round(bill.netHighTariffKwh)} kWh, NT ${round(bill.netLowTariffKwh)} kWh`,
-    `surplus sold to HEP (otkup): ${round(bill.surplusKwh)} kWh = ${round(bill.surplusCreditEur)} EUR credit`,
-    `effective monthly cost (invoice minus surplus credit): ${round(bill.effectiveCostEur)} EUR`,
+    `billed by tariff band: VT ${round(bill.netHighTariffKwh)} kWh, NT ${round(bill.netLowTariffKwh)} kWh`,
+    `delivered energy bought by the supplier (otkup; surplus only under net metering, all feed-in under net billing): ${round(bill.surplusKwh)} kWh = ${round(bill.surplusCreditEur)} EUR credit`,
+    `effective monthly cost (invoice minus that credit): ${round(bill.effectiveCostEur)} EUR`,
   ];
   if (billWithoutSolar !== null) {
     lines.push(`estimated bill WITHOUT solar: ${round(billWithoutSolar)} EUR`);
@@ -139,7 +145,7 @@ function buildMonthSummariesSection(summaries: MonthSummary[]): string {
 export function buildAiSystemPrompt(context: AiContextData): string {
   const sections: string[] = [
     `You are an expert assistant for a Croatian household solar PV system analytics dashboard ("Solar Analitika").
-The household is on the Croatian net-billing model with HEP (Hrvatska elektroprivreda): monthly feed-in offsets consumption kWh-for-kWh on the energy component; surplus feed-in beyond consumption is purchased by HEP at the energy tariff (otkup) without VAT.
+The household is a Croatian prosumer supplied by HEP (Hrvatska elektroprivreda). Depending on its grid-connection date it is on NET METERING (before 1 Jan 2026: monthly feed-in offsets consumption kWh-for-kWh, surplus is purchased without VAT) or NET BILLING (from 1 Jan 2026: all imported energy is charged in full incl. network fees, all delivered energy is purchased at a fraction of the energy price). The bill section below states which model applies.
 Data sources: HEP smart meter readings (feed-in and grid consumption) and Huawei FusionSolar (solar production).
 Key terms: VT = high tariff, NT = low tariff, JT = single tariff, OIE = renewable energy surcharge, PDV = VAT.
 

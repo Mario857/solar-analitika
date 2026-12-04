@@ -10,12 +10,57 @@ interface BillPanelProps {
 }
 
 const SAVINGS_DISPLAY_THRESHOLD = 1;
+const PERCENT_PER_UNIT = 100;
+
+/** Wording that differs between neto mjerenje (pre-2026 connections) and neto obračun (from 2026) */
+interface BillingModelWording {
+  /** Croatian name of the model, shown in the panel title */
+  modelName: string;
+  /** Tag on the billed-kWh summary box */
+  billedKwhTag: string;
+  /** Label of the delivered-energy credit row */
+  creditLabel: string;
+  /** Step-by-step explanation shown under "Kako je izračunato" */
+  calculationSteps: string[];
+  footnote: string;
+}
+
+const BILLING_MODEL_WORDING: Record<BillBreakdown["billingModel"], BillingModelWording> = {
+  netMetering: {
+    modelName: "neto mjerenje",
+    billedKwhTag: "neto",
+    creditLabel: "Otkup viška",
+    calculationSteps: [
+      "Predana energija poništava preuzetu 1:1 unutar mjeseca (kod dvotarifnog modela posebno VT i posebno NT).",
+      "Energija, mrežarina (distribucija i prijenos), solidarna i OIE naknada naplaćuju se samo na preostale neto kWh.",
+      "Fiksne naknade (opskrbna i mjerna) plaćaju se uvijek, na sve se dodaje PDV.",
+      "Višak predane energije opskrbljivač otkupljuje po cijeni energije × otkupni postotak, bez PDV-a.",
+    ],
+    footnote:
+      "Otkup viška opskrbljivač isplaćuje kao preplatu na računu (bez PDV-a) — ne pojavljuje se kao stavka računa. Izračun je provjeren na stvarnom HEP računu za jednotarifni model.",
+  },
+  netBilling: {
+    modelName: "neto obračun",
+    billedKwhTag: "sve preuzeto",
+    creditLabel: "Predana energija",
+    calculationSteps: [
+      "Nema prebijanja kWh: energija, mrežarina (distribucija i prijenos), solidarna i OIE naknada naplaćuju se na svu energiju preuzetu iz mreže.",
+      "Fiksne naknade (opskrbna i mjerna) plaćaju se uvijek, na sve se dodaje PDV.",
+      "Sva predana energija vrednuje se po cijeni energije × otkupni postotak (kod dvotarifnog modela posebno VT i NT) i umanjuje trošak.",
+    ],
+    footnote:
+      "Procjena za neto obračun nije provjerena na stvarnom računu. Otkupna cijena ovisi o vašem ugovoru i može se mijenjati iz mjeseca u mjesec — unesite postotak sa svog računa u Postavke → Napredno. Pretpostavlja se da se vrijednost predane energije obračunava bez PDV-a.",
+  },
+};
 
 const billRow = "flex justify-between py-1.5 font-mono text-xs sm:text-sm";
 const billTotalRow = "flex justify-between py-1.5 font-mono text-xs sm:text-sm border-t border-border-accent mt-1.5 pt-2 font-bold";
 
 export default function BillPanel({ bill, billWithoutSolar, tariff }: BillPanelProps) {
   const isSingleTariff = tariff.tariffModel === "single";
+  /* Read from the bill, not the tariff, so the wording always matches the numbers shown */
+  const isNetBilling = bill.billingModel === "netBilling";
+  const wording = BILLING_MODEL_WORDING[bill.billingModel];
   // Savings compare against effective cost (invoice minus otkup payout), not just the invoice
   const savings = billWithoutSolar - bill.effectiveCostEur;
 
@@ -81,10 +126,14 @@ export default function BillPanel({ bill, billWithoutSolar, tariff }: BillPanelP
     );
   }
 
-  /* Dual tariff nets VT and NT separately, so the total net is NOT preuzeto − predano */
-  const netSummaryText = isSingleTariff
-    ? `Preuz. ${bill.totalConsumedKwh.toFixed(0)} − Pred. ${bill.totalFeedInKwh.toFixed(0)} =`
-    : `Neto VT ${bill.netHighTariffKwh.toFixed(0)} + NT ${bill.netLowTariffKwh.toFixed(0)} =`;
+  const billedKwhSummaryText = (() => {
+    /* Net billing charges every imported kWh, so there is no subtraction to show */
+    if (isNetBilling && isSingleTariff) return "Preuzeto iz mreže =";
+    if (isNetBilling) return `Preuzeto VT ${bill.netHighTariffKwh.toFixed(0)} + NT ${bill.netLowTariffKwh.toFixed(0)} =`;
+    if (isSingleTariff) return `Preuz. ${bill.totalConsumedKwh.toFixed(0)} − Pred. ${bill.totalFeedInKwh.toFixed(0)} =`;
+    /* Dual tariff nets VT and NT separately, so the total net is NOT preuzeto − predano */
+    return `Neto VT ${bill.netHighTariffKwh.toFixed(0)} + NT ${bill.netLowTariffKwh.toFixed(0)} =`;
+  })();
 
   const solidarityLabel = bill.solidarityCost > 0 ? "Solidarna" : "Solidarna (popust)";
   const totalSupplyCost = bill.energyCost + bill.solidarityCost + bill.renewableEnergyCost + tariff.supplyFee;
@@ -97,13 +146,21 @@ export default function BillPanel({ bill, billWithoutSolar, tariff }: BillPanelP
     </div>
   ) : null;
 
-  // Otkup = HEP purchases the monthly feed-in surplus at the energy tariff price (no VAT),
-  // paid as account credit — it never appears as an invoice line.
+  /* The credit never appears as an invoice line: under net metering only the monthly
+     surplus is bought, under net billing all delivered energy is. Either way the
+     real cost of the month is the invoice total minus this credit. */
   const effectiveCostValueClass = bill.effectiveCostEur <= 0 ? "text-green text-base" : "text-text-bright text-base";
-  const surplusCreditRows = bill.surplusCreditEur > 0 ? (
+  const surplusPricePercentText = `${(tariff.surplusPriceFactor * PERCENT_PER_UNIT).toFixed(0)} %`;
+  const hasDeliveredEnergyCredit = bill.surplusCreditEur > 0;
+  /* Under net billing the credit is the whole point of the model, so the rows stay
+     visible even at 0 € (e.g. a winter month with no feed-in). */
+  const shouldShowCreditRows = hasDeliveredEnergyCredit || isNetBilling;
+  const surplusCreditRows = shouldShowCreditRows ? (
     <>
       <div className={billRow}>
-        <span className="text-text-dim">Otkup viška ({bill.surplusKwh.toFixed(0)} kWh)</span>
+        <span className="text-text-dim">
+          {wording.creditLabel} ({bill.surplusKwh.toFixed(0)} kWh, {surplusPricePercentText} cijene energije)
+        </span>
         <span className="text-green font-medium">−{bill.surplusCreditEur.toFixed(2)} €</span>
       </div>
       <div className={billTotalRow}>
@@ -113,10 +170,13 @@ export default function BillPanel({ bill, billWithoutSolar, tariff }: BillPanelP
     </>
   ) : null;
 
+  const tariffModelName = isSingleTariff ? "Plavi JT" : "Bijeli VT/NT";
+  const calculationStepItems = wording.calculationSteps.map((step) => <li key={step}>{step}</li>);
+
   return (
     <div className="bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="font-mono text-xs font-semibold uppercase tracking-widest text-text-dim">Račun — {isSingleTariff ? "Plavi JT" : "Bijeli VT/NT"} — neto mjerenje</h3>
+        <h3 className="font-mono text-xs font-semibold uppercase tracking-widest text-text-dim">Račun — {tariffModelName} — {wording.modelName}</h3>
         <ShareButton targetId="share-bill" fileName="solar-racun" />
       </div>
 
@@ -124,9 +184,9 @@ export default function BillPanel({ bill, billWithoutSolar, tariff }: BillPanelP
         className="flex justify-between py-2 font-mono text-xs sm:text-sm mb-3 border border-border-accent p-2 rounded-sm bg-surface-2"
       >
         <span className="text-text-dim">
-          {netSummaryText} <b>{bill.netBilledKwh.toFixed(0)} kWh</b>
+          {billedKwhSummaryText} <b>{bill.netBilledKwh.toFixed(0)} kWh</b>
         </span>
-        <span className="text-green font-medium">neto</span>
+        <span className="text-green font-medium">{wording.billedKwhTag}</span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8">
@@ -182,9 +242,16 @@ export default function BillPanel({ bill, billWithoutSolar, tariff }: BillPanelP
         {savingsRow}
       </div>
 
-      <p className="font-mono text-xs text-text-dim mt-3">
-        Otkup viška HEP isplaćuje kao preplatu na računu (bez PDV-a), po cijeni tarife energije — ne pojavljuje se kao stavka računa.
-      </p>
+      <details className="mt-4 border-t border-border pt-2">
+        <summary className="flex items-center min-h-10 font-mono text-xs font-medium uppercase tracking-wider text-text-dim cursor-pointer hover:text-amber">
+          Kako je izračunato ({wording.modelName})
+        </summary>
+        <ol className="list-decimal pl-5 mt-1 flex flex-col gap-1 font-mono text-xs text-text-dim leading-normal">
+          {calculationStepItems}
+        </ol>
+      </details>
+
+      <p className="font-mono text-xs text-text-dim leading-normal mt-3">{wording.footnote}</p>
     </div>
   );
 }

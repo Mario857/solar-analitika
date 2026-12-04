@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, FormEvent } from "react";
-import { Config, SessionCredentials, SetupWizardResult, SetupLoadProgress } from "@/lib/types";
+import { BillingModel, Config, SessionCredentials, SetupWizardResult, SetupLoadProgress } from "@/lib/types";
+import { DEFAULT_SURPLUS_PRICE_FACTORS } from "@/lib/config";
+import BillingModelChoice from "@/components/BillingModelChoice";
 
 interface SetupWizardProps {
   initialConfig: Config;
@@ -45,6 +47,15 @@ export default function SetupWizard({ initialConfig, loadProgress, onComplete }:
 
   const updateField = <K extends keyof Config>(key: K, value: Config[K]) => {
     setDraftConfig((previous) => ({ ...previous, [key]: value }));
+  };
+
+  /* The buy-back factor follows the chosen model here; it can be fine-tuned later in Settings → Napredno */
+  const handleBillingModelChange = (billingModel: BillingModel) => {
+    setDraftConfig((previous) => ({
+      ...previous,
+      billingModel,
+      surplusPriceFactor: DEFAULT_SURPLUS_PRICE_FACTORS[billingModel],
+    }));
   };
 
   const isHepStepComplete =
@@ -189,7 +200,7 @@ export default function SetupWizard({ initialConfig, loadProgress, onComplete }:
   const systemStep = (
     <>
       <p className={noteText}>
-        Snaga i cijena sustava koriste se za učinkovitost i povrat investicije, lokacija za vremensku prognozu.
+        Snaga i cijena sustava koriste se za učinkovitost i povrat investicije, lokacija za vremensku prognozu, a datum priključenja određuje kako se obračunava račun.
       </p>
       <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
         <div className={fieldGroup}>
@@ -216,6 +227,9 @@ export default function SetupWizard({ initialConfig, loadProgress, onComplete }:
           Koristi moju lokaciju
         </button>
         <span className={hintClasses}>{locationMessage}</span>
+      </div>
+      <div className="mt-6">
+        <BillingModelChoice idPrefix="setup-billing" billingModel={draftConfig.billingModel} onBillingModelChange={handleBillingModelChange} />
       </div>
     </>
   );

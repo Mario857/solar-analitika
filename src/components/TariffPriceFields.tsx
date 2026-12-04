@@ -4,10 +4,17 @@ import { TariffPrices } from "@/lib/types";
 import DecimalInput from "@/components/DecimalInput";
 import { FIELD_GROUP_CLASSES, HELP_TEXT_CLASSES, INPUT_CLASSES, LABEL_CLASSES } from "@/components/SettingsStyles";
 
-/** Keys of TariffPrices that hold a numeric price or rate */
-export type NumericTariffKey = {
+/** Keys of TariffPrices that hold a number */
+type NumericTariffPricesKey = {
   [Key in keyof TariffPrices]: TariffPrices[Key] extends number ? Key : never;
 }[keyof TariffPrices];
+
+/**
+ * Keys rendered as plain price/rate inputs. `surplusPriceFactor` is numeric too but
+ * is entered as a percentage with its own explanation, so SurplusPriceFactorField
+ * handles it instead of the generic grid.
+ */
+export type NumericTariffKey = Exclude<NumericTariffPricesKey, "surplusPriceFactor">;
 
 interface TariffFieldDescriptor {
   label: string;

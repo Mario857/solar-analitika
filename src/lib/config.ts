@@ -1,10 +1,33 @@
-import { Config, TariffPrices } from "@/lib/types";
+import { BillingModel, Config, TariffPeriod, TariffPrices } from "@/lib/types";
+
+/**
+ * Default share of the energy price paid for delivered energy, per billing model.
+ * - netMetering 1.0: the owner's real HEP Opskrba invoice (5/2026) showed the monthly
+ *   surplus bought at the full energy tariff.
+ * - netBilling 0.9: a PLACEHOLDER, not validated against an invoice. For households
+ *   connected from 1 Jan 2026 the buy-back price follows a statutory formula (ZOIE,
+ *   NN 78/25) and depends on the supplier and on how much is delivered, so the user
+ *   must replace it with the figure from their own contract or invoice.
+ */
+export const DEFAULT_SURPLUS_PRICE_FACTORS: Record<BillingModel, number> = {
+  netMetering: 1,
+  netBilling: 0.9,
+};
+
+/** Narrow an untrusted value (a <select>/radio value or stored JSON) to a billing model without a type assertion */
+export function parseBillingModel(value: unknown): BillingModel {
+  return value === "netBilling" ? "netBilling" : "netMetering";
+}
 
 export const DEFAULTS: Config = {
   token: "",
   /* Empty so a new user never analyses someone else's meter by default */
   meter: "",
   tariffModel: "single",
+  /* Net metering is the model the billing maths was validated against, and the one
+     every household connected before 2026 is on — the safe default for old configs. */
+  billingModel: "netMetering",
+  surplusPriceFactor: DEFAULT_SURPLUS_PRICE_FACTORS.netMetering,
   fusionSolarCookie: "",
   fusionSolarStation: "",
   fusionSolarSubdomain: "uni004eu5",
@@ -42,10 +65,50 @@ export function loadConfig(): Config {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const stored = raw ? JSON.parse(raw) : {};
-    return { ...DEFAULTS, ...stored };
+    return normalizeBillingFields({ ...DEFAULTS, ...stored });
   } catch {
     return { ...DEFAULTS };
   }
+}
+
+/** A stored factor is only trusted when it is a real, non-negative number */
+function isUsableSurplusPriceFactor(storedFactor: unknown): storedFactor is number {
+  return typeof storedFactor === "number" && Number.isFinite(storedFactor) && storedFactor >= 0;
+}
+
+/**
+ * Configs saved before the billing-model choice existed have neither `billingModel`
+ * nor `surplusPriceFactor`. The top-level fields are filled by the DEFAULTS spread,
+ * but tariff-history periods are whole stored objects that the spread never reaches,
+ * so they are patched here: a period without the fields inherits the household's
+ * main setting (one meter has one billing model). Without this the bill for any
+ * month covered by an old period would compute with `undefined` and show NaN.
+ */
+function normalizeBillingFields(config: Config): Config {
+  const billingModel = parseBillingModel(config.billingModel);
+  /* Stored JSON is not guaranteed to match the Config type, hence the runtime checks */
+  const storedFactor: unknown = config.surplusPriceFactor;
+  const surplusPriceFactor = isUsableSurplusPriceFactor(storedFactor)
+    ? storedFactor
+    : DEFAULT_SURPLUS_PRICE_FACTORS[billingModel];
+  const storedPeriods: TariffPeriod[] = Array.isArray(config.tariffHistory) ? config.tariffHistory : [];
+
+  const tariffHistory = storedPeriods.map((period) => {
+    const storedPeriodModel: unknown = period.billingModel;
+    const hasOwnBillingModel = storedPeriodModel === "netMetering" || storedPeriodModel === "netBilling";
+    const periodBillingModel = hasOwnBillingModel ? parseBillingModel(storedPeriodModel) : billingModel;
+    /* A period that names its own model but no factor gets that model's default,
+       not the main factor, which may belong to the other model */
+    const fallbackFactor = hasOwnBillingModel ? DEFAULT_SURPLUS_PRICE_FACTORS[periodBillingModel] : surplusPriceFactor;
+    const storedPeriodFactor: unknown = period.surplusPriceFactor;
+    return {
+      ...period,
+      billingModel: periodBillingModel,
+      surplusPriceFactor: isUsableSurplusPriceFactor(storedPeriodFactor) ? storedPeriodFactor : fallbackFactor,
+    };
+  });
+
+  return { ...config, billingModel, surplusPriceFactor, tariffHistory };
 }
 
 /**
@@ -122,6 +185,8 @@ export function resolveTariff(config: Config, monthKey: string): TariffPrices {
     const period = applicablePeriods[0];
     return {
       tariffModel: period.tariffModel,
+      billingModel: period.billingModel,
+      surplusPriceFactor: period.surplusPriceFactor,
       energyPriceSingleTariff: period.energyPriceSingleTariff,
       energyPriceHighTariff: period.energyPriceHighTariff,
       energyPriceLowTariff: period.energyPriceLowTariff,
@@ -143,6 +208,8 @@ export function resolveTariff(config: Config, monthKey: string): TariffPrices {
   /* No matching period — use default config prices */
   return {
     tariffModel: config.tariffModel,
+    billingModel: config.billingModel,
+    surplusPriceFactor: config.surplusPriceFactor,
     energyPriceSingleTariff: config.energyPriceSingleTariff,
     energyPriceHighTariff: config.energyPriceHighTariff,
     energyPriceLowTariff: config.energyPriceLowTariff,

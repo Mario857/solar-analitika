@@ -344,54 +344,135 @@ export function sumGridFlows(
 }
 
 /**
- * Calculate a full monthly bill from arbitrary grid flows under HEP samoopskrba
- * net metering. Validated against a real HEP Opskrba invoice (5/2026): feed-in
- * offsets consumption 1:1 on every per-kWh item (energy AND network fees), and
- * the monthly surplus is purchased (otkup) at the energy tariff without VAT —
- * paid out as account credit, not as an invoice line.
+ * Whether using more of your own solar directly (load shifting, a battery) lowers
+ * the bill under the given tariff.
  *
- * Netting depends on the tariff model: single tariff nets the month as one pool,
- * dual tariff nets VT and NT separately. Every per-kWh item — energy, network,
- * solidarity AND renewable (OIE) — must use the same netted base, otherwise the
- * surcharges get billed on kWh the energy line never saw.
+ * Net metering: no — a kWh delivered to the grid already cancels a kWh taken from
+ * it on every per-kWh item within the month, so moving consumption into solar hours
+ * leaves the netted kWh unchanged. (Small second-order effects exist on the dual
+ * tariff, where VT and NT are netted separately, and when the surplus is bought
+ * below the energy price; they are deliberately ignored here.)
  *
- * This is the single source of truth for billing; every caller goes through it
- * so the bill panel, tariff comparison and battery simulator cannot drift apart.
+ * Net billing: yes — every kWh taken from the grid costs energy + network fees +
+ * surcharges + VAT, while a delivered kWh only earns a fraction of the energy
+ * price, so each kWh self-consumed instead of exported and re-imported saves money.
+ */
+export function doesSelfConsumptionReduceBill(tariff: TariffPrices): boolean {
+  return tariff.billingModel === "netBilling";
+}
+
+/**
+ * Calculate a full monthly bill from arbitrary grid flows. This is the single
+ * source of truth for billing; every caller goes through it so the bill panel,
+ * tariff comparison, forecast and battery simulator cannot drift apart.
+ *
+ * Two Croatian household billing models are supported (`tariff.billingModel`):
+ *
+ * NET METERING ("neto mjerenje", samoopskrba — households connected before 1 Jan 2026)
+ * VALIDATED against a real HEP Opskrba invoice (5/2026, single tariff): feed-in
+ * offsets consumption 1:1 on every per-kWh item (energy AND network fees), and the
+ * monthly surplus is purchased (otkup) without VAT — paid out as account credit,
+ * not as an invoice line. Netting depends on the tariff model: single tariff nets
+ * the month as one pool, dual tariff nets VT and NT separately. Every per-kWh item —
+ * energy, network, solidarity AND renewable (OIE) — must use the same netted base,
+ * otherwise the surcharges get billed on kWh the energy line never saw.
+ * The surplus is paid at energy price × `surplusPriceFactor`; the validated invoice
+ * corresponds to a factor of 1.
+ *
+ *   Worked example (the validated invoice; single tariff, solidarity discounted):
+ *     import 601.904 kWh, export 701.97 kWh
+ *     energy 0.073059, distribution 0.037608, transmission 0.014716, OIE 0.013239 €/kWh
+ *     fixed 0.982 + 1.983 €, VAT 13 %, surplusPriceFactor 1
+ *     billed kWh = max(601.904 − 701.97, 0) = 0  → all per-kWh items are 0 €
+ *     subtotal   = 2.965 €,  VAT = 0.38545 €,  total = 3.35 €
+ *     surplus    = 701.97 − 601.904 = 100.066 kWh
+ *     credit     = 100.066 × 0.073059 × 1 = 7.31 €
+ *     effective  = 3.35 − 7.31 = −3.96 €
+ *
+ * NET BILLING ("neto obračun" — households connected from 1 Jan 2026)
+ * NOT validated against an invoice — modelled on the published rules: no netting,
+ * so energy, distribution, transmission, solidarity and OIE are all charged on the
+ * TOTAL energy taken from the grid (per band on the dual tariff), and all delivered
+ * energy is bought at energy price × `surplusPriceFactor` (per band on the dual
+ * tariff). Known simplifications: the real buy-back price follows a statutory
+ * formula and can change month to month, so the factor is only as good as the
+ * figure the user copies from their contract; the credit is assumed to carry no VAT
+ * and to be settled outside the invoice, like the net-metering otkup.
+ *
+ *   Worked example (same flows and prices, surplusPriceFactor 0.9):
+ *     billed kWh = 601.904 (all imported energy)
+ *     energy     = 601.904 × 0.073059             = 43.9745 €
+ *     network    = 601.904 × (0.037608 + 0.014716) = 31.4940 €
+ *     OIE        = 601.904 × 0.013239             =  7.9686 €
+ *     subtotal   = 43.9745 + 31.4940 + 7.9686 + 2.965 = 86.4021 €
+ *     VAT        = 11.2323 €,  total = 97.63 €
+ *     credit     = 701.97 × 0.073059 × 0.9 = 46.16 €
+ *     effective  = 97.63 − 46.16 = 51.48 €
+ *
+ * Field meaning per model is documented on BillBreakdown: under net billing
+ * `netBilledKwh`/`netHighTariffKwh`/`netLowTariffKwh` hold the un-netted imports and
+ * `surplusKwh` holds all delivered energy, so callers that print "kWh × price"
+ * rows or "invoice minus credit" keep working for both models.
  */
 export function calculateBillFromFlows(flows: GridFlows, tariff: TariffPrices): BillBreakdown {
   const totalConsumedKwh = flows.importHighTariffKwh + flows.importLowTariffKwh;
   const totalFeedInKwh = flows.exportHighTariffKwh + flows.exportLowTariffKwh;
+  const isNetBilling = tariff.billingModel === "netBilling";
+  const isSingleTariff = tariff.tariffModel === "single";
 
-  /* Per-band nets are always well defined; which of them drives the bill
-     depends on the tariff model below. */
-  const netHighTariffKwh = Math.max(flows.importHighTariffKwh - flows.exportHighTariffKwh, 0);
-  const netLowTariffKwh = Math.max(flows.importLowTariffKwh - flows.exportLowTariffKwh, 0);
+  /* kWh each band is charged on: the full import under net billing, the import
+     left after offsetting the same band's feed-in under net metering. */
+  const billedHighTariffKwh = isNetBilling
+    ? flows.importHighTariffKwh
+    : Math.max(flows.importHighTariffKwh - flows.exportHighTariffKwh, 0);
+  const billedLowTariffKwh = isNetBilling
+    ? flows.importLowTariffKwh
+    : Math.max(flows.importLowTariffKwh - flows.exportLowTariffKwh, 0);
+
+  /* kWh the supplier pays for in each band: everything delivered under net billing,
+     only what exceeds the same band's consumption under net metering. */
+  const purchasedHighTariffKwh = isNetBilling
+    ? flows.exportHighTariffKwh
+    : Math.max(flows.exportHighTariffKwh - flows.importHighTariffKwh, 0);
+  const purchasedLowTariffKwh = isNetBilling
+    ? flows.exportLowTariffKwh
+    : Math.max(flows.exportLowTariffKwh - flows.importLowTariffKwh, 0);
 
   let netBilledKwh: number;
   let energyCost: number;
   let networkCost: number;
   let surplusKwh: number;
-  let surplusCreditEur: number;
+  /* Credit and delivered value before the buy-back factor, i.e. at the full energy price */
+  let surplusValueAtEnergyPrice: number;
+  let deliveredValueAtEnergyPrice: number;
 
-  if (tariff.tariffModel === "single") {
-    netBilledKwh = Math.max(totalConsumedKwh - totalFeedInKwh, 0);
+  if (isSingleTariff) {
+    /* Single tariff has one pool for the month, so net metering nets the totals —
+       a VT surplus may cancel NT consumption, unlike on the dual tariff. */
+    netBilledKwh = isNetBilling ? totalConsumedKwh : Math.max(totalConsumedKwh - totalFeedInKwh, 0);
     energyCost = netBilledKwh * tariff.energyPriceSingleTariff;
     networkCost = netBilledKwh * (tariff.distributionSingleTariff + tariff.transmissionSingleTariff);
-    surplusKwh = Math.max(totalFeedInKwh - totalConsumedKwh, 0);
-    surplusCreditEur = surplusKwh * tariff.energyPriceSingleTariff;
+    surplusKwh = isNetBilling ? totalFeedInKwh : Math.max(totalFeedInKwh - totalConsumedKwh, 0);
+    surplusValueAtEnergyPrice = surplusKwh * tariff.energyPriceSingleTariff;
+    deliveredValueAtEnergyPrice = totalFeedInKwh * tariff.energyPriceSingleTariff;
   } else {
-    netBilledKwh = netHighTariffKwh + netLowTariffKwh;
+    netBilledKwh = billedHighTariffKwh + billedLowTariffKwh;
     energyCost =
-      netHighTariffKwh * tariff.energyPriceHighTariff + netLowTariffKwh * tariff.energyPriceLowTariff;
+      billedHighTariffKwh * tariff.energyPriceHighTariff + billedLowTariffKwh * tariff.energyPriceLowTariff;
     networkCost =
-      netHighTariffKwh * (tariff.distributionHighTariff + tariff.transmissionHighTariff) +
-      netLowTariffKwh * (tariff.distributionLowTariff + tariff.transmissionLowTariff);
-    const surplusHighTariff = Math.max(flows.exportHighTariffKwh - flows.importHighTariffKwh, 0);
-    const surplusLowTariff = Math.max(flows.exportLowTariffKwh - flows.importLowTariffKwh, 0);
-    surplusKwh = surplusHighTariff + surplusLowTariff;
-    surplusCreditEur =
-      surplusHighTariff * tariff.energyPriceHighTariff + surplusLowTariff * tariff.energyPriceLowTariff;
+      billedHighTariffKwh * (tariff.distributionHighTariff + tariff.transmissionHighTariff) +
+      billedLowTariffKwh * (tariff.distributionLowTariff + tariff.transmissionLowTariff);
+    surplusKwh = purchasedHighTariffKwh + purchasedLowTariffKwh;
+    surplusValueAtEnergyPrice =
+      purchasedHighTariffKwh * tariff.energyPriceHighTariff + purchasedLowTariffKwh * tariff.energyPriceLowTariff;
+    deliveredValueAtEnergyPrice =
+      flows.exportHighTariffKwh * tariff.energyPriceHighTariff + flows.exportLowTariffKwh * tariff.energyPriceLowTariff;
   }
+
+  /* Multiplying by a factor of exactly 1 is lossless in floating point, so the
+     net-metering result stays bit-identical to the invoice-validated calculation. */
+  const surplusCreditEur = surplusValueAtEnergyPrice * tariff.surplusPriceFactor;
+  const deliveredValueEur = deliveredValueAtEnergyPrice * tariff.surplusPriceFactor;
 
   const solidarityCost = tariff.solidarityDiscount ? 0 : netBilledKwh * tariff.solidarityRate;
   const renewableEnergyCost = netBilledKwh * tariff.renewableEnergyRate;
@@ -401,6 +482,7 @@ export function calculateBillFromFlows(flows: GridFlows, tariff: TariffPrices): 
   const total = subtotal + vatAmount;
 
   return {
+    billingModel: tariff.billingModel,
     energyCost,
     networkCost,
     solidarityCost,
@@ -410,12 +492,13 @@ export function calculateBillFromFlows(flows: GridFlows, tariff: TariffPrices): 
     vatAmount,
     total,
     netBilledKwh,
-    netHighTariffKwh,
-    netLowTariffKwh,
+    netHighTariffKwh: billedHighTariffKwh,
+    netLowTariffKwh: billedLowTariffKwh,
     totalConsumedKwh,
     totalFeedInKwh,
     surplusKwh,
     surplusCreditEur,
+    deliveredValueEur,
     effectiveCostEur: total - surplusCreditEur,
   };
 }
@@ -435,6 +518,10 @@ export function calculateBill(
  * panels covered directly (self-consumed). Feed-in would simply not exist, so it
  * must NOT be added — it is only used as a rough proxy when production data
  * (and therefore selfConsumedKwh) is unavailable.
+ *
+ * The result is the same for net metering and net billing: with no feed-in there
+ * is nothing to net and nothing to buy back, so `billingModel` and
+ * `surplusPriceFactor` are intentionally not read here.
  */
 export function calculateBillWithoutSolarFromFlows(
   flows: GridFlows,
@@ -493,6 +580,9 @@ export function calculateBillWithoutSolar(
 /**
  * Compare bills under single (JT) vs dual (VT/NT) tariff models,
  * both with and without solar, using the same underlying price data.
+ * Only `tariffModel` is swapped — the household's billing model and buy-back
+ * factor carry over, because switching HEPI Plavi/Bijeli does not change whether
+ * the meter is on net metering or net billing.
  */
 export function compareTariffModels(
   sortedDays: string[],

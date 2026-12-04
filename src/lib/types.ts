@@ -63,8 +63,19 @@ export interface DerivedMonthlyData {
   selfSufficiency: number;
 }
 
+/**
+ * How delivered (feed-in) energy is settled with the supplier.
+ * - netMetering ("neto mjerenje"): households connected before 1 Jan 2026 — feed-in
+ *   offsets consumption 1:1 within the month, only the surplus is bought.
+ * - netBilling ("neto obračun"): households connected from 1 Jan 2026 — every kWh
+ *   taken from the grid is charged in full, every delivered kWh is bought.
+ */
+export type BillingModel = "netMetering" | "netBilling";
+
 /** Calculated electricity bill breakdown */
 export interface BillBreakdown {
+  /** Billing model the breakdown was calculated under — decides how the kWh fields below read */
+  billingModel: BillingModel;
   energyCost: number;
   networkCost: number;
   solidarityCost: number;
@@ -74,28 +85,53 @@ export interface BillBreakdown {
   vatAmount: number;
   total: number;
   /**
-   * Net kWh that every per-kWh item is charged on under the active tariff model.
-   * Single tariff nets the whole month; dual tariff nets each band separately and
-   * sums them, so this is NOT simply `consumed - feedIn` in dual mode.
+   * kWh that every per-kWh item is charged on.
+   * Net metering: consumption after offsetting feed-in — single tariff nets the whole
+   * month; dual tariff nets each band separately and sums them, so this is NOT simply
+   * `consumed - feedIn` in dual mode.
+   * Net billing: all energy taken from the grid (equals `totalConsumedKwh`).
    */
   netBilledKwh: number;
-  /** Net kWh in the high tariff (VT) band after offsetting VT feed-in */
+  /** Billed kWh in the high tariff (VT) band — netted against VT feed-in only under net metering */
   netHighTariffKwh: number;
-  /** Net kWh in the low tariff (NT) band after offsetting NT feed-in */
+  /** Billed kWh in the low tariff (NT) band — netted against NT feed-in only under net metering */
   netLowTariffKwh: number;
   totalConsumedKwh: number;
   totalFeedInKwh: number;
-  /** Feed-in surplus beyond consumption (kWh) — purchased by HEP (otkup) */
+  /**
+   * Delivered kWh the supplier pays for (otkup).
+   * Net metering: only the feed-in surplus beyond consumption.
+   * Net billing: all delivered energy (equals `totalFeedInKwh`).
+   */
   surplusKwh: number;
-  /** Payout for surplus energy at the energy tariff, no VAT (€) */
+  /**
+   * Money credited for `surplusKwh`, no VAT (€): energy price × surplusPriceFactor.
+   * Under net billing this is the full value of delivered energy (same as `deliveredValueEur`).
+   */
   surplusCreditEur: number;
-  /** Real monthly cost: invoice total minus surplus payout (€) — can be negative */
+  /**
+   * Value of ALL delivered energy at the buy-back price (€), whether it was settled
+   * as money or in kind. Net billing: equals `surplusCreditEur`. Net metering: the
+   * surplus payout plus what the offset kWh would have fetched at the buy-back price —
+   * informational only, the 1:1 offset is actually worth more because it also
+   * cancels network fees, surcharges and VAT.
+   */
+  deliveredValueEur: number;
+  /** Real monthly cost: invoice total minus `surplusCreditEur` (€) — can be negative */
   effectiveCostEur: number;
 }
 
 /** All tariff/price fields that can vary by date period */
 export interface TariffPrices {
   tariffModel: "single" | "dual";
+  /** Net metering (connected before 1 Jan 2026) or net billing (connected from 1 Jan 2026) */
+  billingModel: BillingModel;
+  /**
+   * Fraction of the energy price the supplier pays for delivered energy
+   * (1 = full energy price, 0.9 = 90 %). Contract-specific — the user copies it
+   * from their own contract or invoice.
+   */
+  surplusPriceFactor: number;
   /** Single tariff energy price (€/kWh) */
   energyPriceSingleTariff: number;
   /** High tariff energy price (€/kWh) */
