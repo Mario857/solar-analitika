@@ -88,7 +88,7 @@ export default function ProductionForecast({ forecast, hasFusionSolar }: Product
         <div className="flex items-center gap-2">
           <h3 className="font-mono text-xs font-semibold uppercase tracking-widest text-text-dim">Prognoza mjeseca</h3>
           {forecast.isWeatherAdjusted && (
-            <span className="font-mono text-[0.55rem] px-1.5 py-0.5 rounded-sm bg-blue/20 text-blue">WEATHER</span>
+            <span className="font-mono text-xs px-1.5 py-0.5 rounded-sm bg-blue/20 text-blue">WEATHER</span>
           )}
         </div>
         <ShareButton targetId="share-forecast" fileName="solar-prognoza" />
@@ -114,35 +114,35 @@ export default function ProductionForecast({ forecast, hasFusionSolar }: Product
       <div className="grid grid-cols-2 gap-3 mb-5 sm:grid-cols-3 lg:grid-cols-4">
         {hasProduction && (
           <div className="metric-card accent-green bg-surface-2 border border-border rounded-sm p-3">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-1">Proj. proizvodnja</div>
+            <div className="font-mono text-xs uppercase tracking-wider text-text-dim mb-1">Proj. proizvodnja</div>
             <div className="font-mono text-base font-bold text-green">{forecast.projectedProductionKwh.toFixed(1)} kWh</div>
-            <div className="font-mono text-[0.55rem] text-text-dim mt-0.5">
+            <div className="font-mono text-xs text-text-dim mt-0.5">
               ø {forecast.averageDailyProductionKwh.toFixed(1)} kWh/dan
             </div>
           </div>
         )}
 
         <div className="metric-card bg-surface-2 border border-border rounded-sm p-3">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-1">Proj. predaja</div>
+          <div className="font-mono text-xs uppercase tracking-wider text-text-dim mb-1">Proj. predaja</div>
           <div className="font-mono text-base font-bold text-amber">{forecast.projectedFeedInKwh.toFixed(1)} kWh</div>
-          <div className="font-mono text-[0.55rem] text-text-dim mt-0.5">
+          <div className="font-mono text-xs text-text-dim mt-0.5">
             ø {forecast.averageDailyFeedInKwh.toFixed(1)} kWh/dan
           </div>
         </div>
 
         <div className="metric-card accent-blue bg-surface-2 border border-border rounded-sm p-3">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-1">Proj. potrošnja</div>
+          <div className="font-mono text-xs uppercase tracking-wider text-text-dim mb-1">Proj. potrošnja</div>
           <div className="font-mono text-base font-bold text-blue">{forecast.projectedConsumedKwh.toFixed(1)} kWh</div>
-          <div className="font-mono text-[0.55rem] text-text-dim mt-0.5">
+          <div className="font-mono text-xs text-text-dim mt-0.5">
             ø {forecast.averageDailyConsumedKwh.toFixed(1)} kWh/dan
           </div>
         </div>
 
         {hasProduction && (
           <div className="metric-card accent-cyan bg-surface-2 border border-border rounded-sm p-3">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-1">Proj. samodostatnost</div>
+            <div className="font-mono text-xs uppercase tracking-wider text-text-dim mb-1">Proj. samodostatnost</div>
             <div className="font-mono text-base font-bold text-cyan">{forecast.projectedSelfSufficiencyPercent.toFixed(1)}%</div>
-            <div className="font-mono text-[0.55rem] text-text-dim mt-0.5">
+            <div className="font-mono text-xs text-text-dim mt-0.5">
               ø {forecast.averageDailySelfConsumedKwh.toFixed(1)} kWh/dan vlastita
             </div>
           </div>
@@ -151,12 +151,12 @@ export default function ProductionForecast({ forecast, hasFusionSolar }: Product
         {hasBillProjection && (
           <>
             <div className="metric-card accent-red bg-surface-2 border border-border rounded-sm p-3">
-              <div className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-1">Proj. račun</div>
+              <div className="font-mono text-xs uppercase tracking-wider text-text-dim mb-1">Proj. račun</div>
               <div className="font-mono text-base font-bold text-red">{forecast.projectedBillEur.toFixed(2)} €</div>
             </div>
 
             <div className="metric-card accent-green bg-surface-2 border border-border rounded-sm p-3">
-              <div className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-1">Proj. ušteda</div>
+              <div className="font-mono text-xs uppercase tracking-wider text-text-dim mb-1">Proj. ušteda</div>
               <div className="font-mono text-base font-bold text-green">{forecast.projectedSavingsEur.toFixed(2)} €</div>
             </div>
           </>
@@ -164,7 +164,7 @@ export default function ProductionForecast({ forecast, hasFusionSolar }: Product
       </div>
 
       {/* Chart */}
-      <div style={{ height: 280 }}>
+      <div role="img" aria-label="Grafikon: prognoza proizvodnje po danima (kWh)" style={{ height: 280 }}>
         <Bar data={chartData} options={chartOptions} />
       </div>
 

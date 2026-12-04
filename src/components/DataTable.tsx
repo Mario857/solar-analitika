@@ -19,14 +19,14 @@ export default function DataTable({ dailyData, derived, hasFusionSolar, hasConsu
         <table>
           <thead>
             <tr>
-              <th>Datum</th>
-              <th className="text-right">Fusion kWh</th>
-              <th className="text-right">Pred. kWh</th>
-              <th className="text-right">Preuz. kWh</th>
-              <th className="text-right">Samopotr.</th>
-              <th className="text-right">Kuća kWh</th>
-              <th className="text-right">Samodost.</th>
-              <th className="text-right">Vrh gen</th>
+              <th scope="col">Datum</th>
+              <th scope="col" className="text-right">Fusion kWh</th>
+              <th scope="col" className="text-right">Pred. kWh</th>
+              <th scope="col" className="text-right">Preuz. kWh</th>
+              <th scope="col" className="text-right">Samopotr.</th>
+              <th scope="col" className="text-right">Kuća kWh</th>
+              <th scope="col" className="text-right">Samodost.</th>
+              <th scope="col" className="text-right">Vršna proizvodnja</th>
             </tr>
           </thead>
           <tbody>

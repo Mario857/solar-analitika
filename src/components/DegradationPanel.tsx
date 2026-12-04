@@ -13,7 +13,7 @@ interface DegradationPanelProps {
 
 const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
 const cardBox = "bg-surface-2 border border-border rounded-sm p-3 sm:p-4 text-center";
-const cardLabel = "font-mono text-[0.6rem] text-text-dim uppercase tracking-wider";
+const cardLabel = "font-mono text-xs text-text-dim uppercase tracking-wider";
 const cardValue = "font-mono text-sm sm:text-base font-bold mt-1";
 
 function formatMonthLabel(monthKey: string): string {
@@ -62,7 +62,7 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
       ...CHART_OPTIONS.scales,
       y: {
         ...CHART_OPTIONS.scales?.y,
-        title: { display: true, text: "kWh/kWp", color: "#7a8a9e", font: { size: 10 } },
+        title: { display: true, text: "kWh/kWp", color: "#8496aa", font: { size: 12 } },
       },
     },
   };
@@ -112,7 +112,7 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
       ...CHART_OPTIONS.scales,
       y: {
         ...CHART_OPTIONS.scales?.y,
-        title: { display: true, text: "kWh", color: "#7a8a9e", font: { size: 10 } },
+        title: { display: true, text: "kWh", color: "#8496aa", font: { size: 12 } },
       },
     },
   };
@@ -150,17 +150,17 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
       <div className="bg-surface-2 border border-border-accent rounded-sm p-3 mb-5">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
-            <span className="font-mono text-[0.6rem] text-text-dim uppercase tracking-wider">Godišnja degradacija</span>
+            <span className="font-mono text-xs text-text-dim uppercase tracking-wider">Godišnja degradacija</span>
             <div className={`font-mono text-xl font-bold mt-0.5 ${status.color}`}>
               {analysis.annualDegradationRatePercent.toFixed(2)}%/god
-              <span className="font-mono text-[0.6rem] font-normal text-text-dim ml-1.5">
+              <span className="font-mono text-xs font-normal text-text-dim ml-1.5">
                 ± {analysis.uncertaintyPercent.toFixed(2)}
               </span>
             </div>
           </div>
           <div className="text-right">
             <span className={`font-mono text-xs font-bold ${status.color}`}>{status.label}</span>
-            <div className="font-mono text-[0.55rem] text-text-dim mt-0.5 max-w-[220px]">{status.description}</div>
+            <div className="font-mono text-xs text-text-dim mt-0.5 max-w-[220px]">{status.description}</div>
           </div>
         </div>
         {/* Degradation gauge bar */}
@@ -177,7 +177,7 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
             }}
           />
         </div>
-        <div className="flex justify-between mt-1 font-mono text-[0.5rem] text-text-dim">
+        <div className="flex justify-between mt-1 font-mono text-xs text-text-dim">
           <span>0%</span>
           <span>0.5% normalno</span>
           <span>1.0% povišeno</span>
@@ -195,14 +195,14 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
           <div className={cardLabel}>Najbolji mjesec</div>
           <div className={`${cardValue} text-green`}>
             {maxYield.toFixed(1)} kWh/kWp
-            <div className="font-mono text-[0.55rem] text-text-dim">{formatMonthLabel(bestMonth.monthKey)}</div>
+            <div className="font-mono text-xs text-text-dim">{formatMonthLabel(bestMonth.monthKey)}</div>
           </div>
         </div>
         <div className={cardBox}>
           <div className={cardLabel}>Najslabiji mjesec</div>
           <div className={`${cardValue} text-red`}>
             {minYield.toFixed(1)} kWh/kWp
-            <div className="font-mono text-[0.55rem] text-text-dim">{formatMonthLabel(worstMonth.monthKey)}</div>
+            <div className="font-mono text-xs text-text-dim">{formatMonthLabel(worstMonth.monthKey)}</div>
           </div>
         </div>
         <div className={cardBox}>
@@ -231,29 +231,29 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
 
       {/* Production over time */}
       <div className="mb-5">
-        <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Mjesečna proizvodnja</h4>
-        <div className="h-[220px] sm:h-[260px]">
+        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Mjesečna proizvodnja</h4>
+        <div role="img" aria-label="Grafikon: Mjesečna proizvodnja" className="h-[220px] sm:h-[260px]">
           <Line data={productionChartData} options={trendChartOptions} />
         </div>
       </div>
 
       {/* Year-over-year comparisons — the basis for the degradation estimate */}
       <div className="mb-5">
-        <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Isti mjesec kroz godine</h4>
-        <div className="h-[220px] sm:h-[260px]">
+        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Isti mjesec kroz godine</h4>
+        <div role="img" aria-label="Grafikon: Isti mjesec kroz godine" className="h-[220px] sm:h-[260px]">
           <Bar data={comparisonChartData} options={yieldChartOptions} />
         </div>
       </div>
 
       {/* Specific yield bar chart */}
       <div className="mb-4">
-        <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Specifični prinos po mjesecu</h4>
-        <div className="h-[220px] sm:h-[260px]">
+        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Specifični prinos po mjesecu</h4>
+        <div role="img" aria-label="Grafikon: Specifični prinos po mjesecu" className="h-[220px] sm:h-[260px]">
           <Bar data={yieldChartData} options={yieldChartOptions} />
         </div>
       </div>
 
-      <p className="font-mono text-[0.55rem] text-text-dim mt-4">
+      <p className="font-mono text-xs text-text-dim mt-4">
         {reliabilityNote} Kristalni silicijski paneli tipično degradiraju ~0.5%/god.
         Procjena uspoređuje isti kalendarski mjesec u različitim godinama, pa se sezonske razlike
         poništavaju same od sebe — bez pretpostavljenog sezonskog indeksa koji ne može odgovarati

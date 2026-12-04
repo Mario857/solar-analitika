@@ -17,7 +17,7 @@ interface BatterySimulatorProps {
 
 const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
 const cardBox = "bg-surface-2 border border-border rounded-sm p-3 sm:p-4 text-center";
-const cardLabel = "font-mono text-[0.6rem] text-text-dim uppercase tracking-wider";
+const cardLabel = "font-mono text-xs text-text-dim uppercase tracking-wider";
 const cardValue = "font-mono text-sm sm:text-base font-bold mt-1";
 
 export default function BatterySimulator({ sortedDays, hourlyData, derived, tariff, selectedMonth }: BatterySimulatorProps) {
@@ -96,7 +96,7 @@ export default function BatterySimulator({ sortedDays, hourlyData, derived, tari
         ...CHART_OPTIONS.scales?.y,
         min: 0,
         max: batteryConfig.capacityKwh,
-        title: { display: true, text: "kWh", color: "#7a8a9e", font: { size: 10 } },
+        title: { display: true, text: "kWh", color: "#8496aa", font: { size: 12 } },
       },
     },
   };
@@ -110,7 +110,7 @@ export default function BatterySimulator({ sortedDays, hourlyData, derived, tari
   const selfConsumptionContent = hasSelfConsumptionData ? (
     <>
       {withBattery.toFixed(0)}%
-      <span className="text-green text-[0.6rem] ml-1">
+      <span className="text-green text-xs ml-1">
         +{(withBattery - withoutBattery).toFixed(0)}%
       </span>
     </>
@@ -136,7 +136,7 @@ export default function BatterySimulator({ sortedDays, hourlyData, derived, tari
       <button
         key={preset.label}
         onClick={() => { setSelectedPresetIndex(index); setCustomCapacity(null); }}
-        className={`font-mono text-xs px-3 py-1.5 rounded-sm border transition-all duration-150 cursor-pointer ${
+        className={`font-mono text-xs min-h-10 px-3 py-1.5 rounded-sm border transition-all duration-150 cursor-pointer ${
           isActive
             ? "bg-amber text-background border-amber font-bold"
             : "bg-surface-2 text-text-dim border-border hover:border-border-accent hover:text-text"
@@ -163,15 +163,16 @@ export default function BatterySimulator({ sortedDays, hourlyData, derived, tari
             min={1}
             max={100}
             step={1}
-            placeholder="Custom kWh"
-            className="font-mono text-xs bg-surface-2 border border-border rounded-sm px-2.5 py-1.5 w-28 text-text placeholder:text-text-dim focus:border-amber focus:outline-none"
+            placeholder="Vlastito"
+            aria-label="Vlastiti kapacitet baterije (kWh)"
+            className="font-mono text-xs bg-surface-2 border border-border rounded-sm min-h-10 px-2.5 py-1.5 w-28 text-text placeholder:text-text-dim focus:border-amber focus:outline-none"
             value={customCapacity ?? ""}
             onChange={(e) => {
               const val = parseFloat(e.target.value);
               setCustomCapacity(val > 0 ? val : null);
             }}
           />
-          <span className="font-mono text-[0.6rem] text-text-dim">kWh</span>
+          <span className="font-mono text-xs text-text-dim">kWh</span>
         </div>
       </div>
 
@@ -243,21 +244,21 @@ export default function BatterySimulator({ sortedDays, hourlyData, derived, tari
 
       {/* Hourly profile chart */}
       <div className="mb-5">
-        <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Prosječni dnevni profil s baterijom</h4>
-        <div className="h-[250px] sm:h-[300px]">
+        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Prosječni dnevni profil s baterijom</h4>
+        <div role="img" aria-label="Grafikon: Prosječni dnevni profil s baterijom" className="h-[250px] sm:h-[300px]">
           <Bar data={profileChartData} options={CHART_OPTIONS} />
         </div>
       </div>
 
       {/* State of charge chart */}
       <div>
-        <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Prosječno stanje napunjenosti</h4>
-        <div className="h-[180px] sm:h-[220px]">
+        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Prosječno stanje napunjenosti</h4>
+        <div role="img" aria-label="Grafikon: Prosječno stanje napunjenosti" className="h-[180px] sm:h-[220px]">
           <Line data={socChartData} options={socChartOptions} />
         </div>
       </div>
 
-      <p className="font-mono text-[0.55rem] text-text-dim mt-4">
+      <p className="font-mono text-xs text-text-dim mt-4">
         Simulacija koristi pohlepni algoritam: višak solarne energije puni bateriju, deficit prazni bateriju prije uvoza iz mreže.
         Procjena povrata investicije temelji se na ~{(batteryConfig.capacityKwh * 500).toFixed(0)} € za {batteryConfig.capacityKwh} kWh bateriju (500 €/kWh).
         Učinkovitost: {(batteryConfig.roundTripEfficiency * 100).toFixed(0)}% round-trip.

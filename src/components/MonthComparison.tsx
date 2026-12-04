@@ -17,7 +17,7 @@ interface MonthComparisonProps {
 const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
 const sectionHeading = "font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-4";
 const cardBox = "bg-surface-2 border border-border rounded-sm p-3 sm:p-4 text-center";
-const cardLabel = "font-mono text-[0.6rem] text-text-dim uppercase tracking-wider";
+const cardLabel = "font-mono text-xs text-text-dim uppercase tracking-wider";
 const cardValue = "font-mono text-sm sm:text-base font-bold mt-1";
 
 function formatMonthLabel(monthKey: string): string {
@@ -199,7 +199,7 @@ export default function MonthComparison({ config, cacheRevision }: MonthComparis
      because part of the delta is then just the extra days. */
   const hasDifferentLengths = hasComparison && summaryA.analyzedDays !== summaryB.analyzedDays;
   const normalizationNote = hasDifferentLengths && !isPerDay ? (
-    <p className="font-mono text-[0.6rem] text-amber mb-4">
+    <p className="font-mono text-xs text-amber mb-4">
       Mjeseci imaju različit broj dana ({summaryA.analyzedDays} vs {summaryB.analyzedDays}) — dio razlike
       dolazi samo od toga. Uključite &bdquo;Po danu&ldquo; za pravednu usporedbu.
     </p>
@@ -242,7 +242,7 @@ export default function MonthComparison({ config, cacheRevision }: MonthComparis
       ...CHART_OPTIONS.scales,
       y: {
         ...CHART_OPTIONS.scales?.y,
-        title: { display: true, text: "kWh", color: "#7a8a9e", font: { size: 10 } },
+        title: { display: true, text: "kWh", color: "#8496aa", font: { size: 12 } },
       },
     },
   };
@@ -282,12 +282,12 @@ export default function MonthComparison({ config, cacheRevision }: MonthComparis
       ...CHART_OPTIONS.scales,
       y: {
         ...CHART_OPTIONS.scales?.y,
-        title: { display: true, text: "kWh", color: "#7a8a9e", font: { size: 10 } },
+        title: { display: true, text: "kWh", color: "#8496aa", font: { size: 12 } },
       },
     },
   };
 
-  const selectClass = "bg-surface-2 border border-border rounded-sm px-3 py-1.5 font-mono text-xs text-text cursor-pointer";
+  const selectClass = "bg-surface-2 border border-border rounded-sm min-h-10 px-3 py-1.5 font-mono text-xs text-text cursor-pointer";
 
   return (
     <div id="share-compare" className={sectionBox}>
@@ -299,25 +299,25 @@ export default function MonthComparison({ config, cacheRevision }: MonthComparis
       {/* Month selectors */}
       <div className="flex flex-wrap gap-3 mb-5 items-center">
         <div>
-          <label className="font-mono text-[0.6rem] text-text-dim uppercase tracking-wider block mb-1">Mjesec A</label>
-          <select className={selectClass} value={monthKeyA} onChange={(e) => setMonthKeyA(e.target.value)}>
+          <label htmlFor="compare-month-a" className="font-mono text-xs text-text-dim uppercase tracking-wider block mb-1">Mjesec A</label>
+          <select id="compare-month-a" className={selectClass} value={monthKeyA} onChange={(e) => setMonthKeyA(e.target.value)}>
             <option value="">— odaberi —</option>
             {cachedKeys.map((key) => (
               <option key={key} value={key}>{formatMonthLabel(key)}</option>
             ))}
           </select>
         </div>
-        <span className="font-mono text-text-dim text-lg mt-4">vs</span>
+        <span className="font-mono text-text-dim text-lg mt-4">naspram</span>
         <div>
-          <label className="font-mono text-[0.6rem] text-text-dim uppercase tracking-wider block mb-1">Mjesec B</label>
-          <select className={selectClass} value={monthKeyB} onChange={(e) => setMonthKeyB(e.target.value)}>
+          <label htmlFor="compare-month-b" className="font-mono text-xs text-text-dim uppercase tracking-wider block mb-1">Mjesec B</label>
+          <select id="compare-month-b" className={selectClass} value={monthKeyB} onChange={(e) => setMonthKeyB(e.target.value)}>
             <option value="">— odaberi —</option>
             {cachedKeys.map((key) => (
               <option key={key} value={key}>{formatMonthLabel(key)}</option>
             ))}
           </select>
         </div>
-        <label className="font-mono text-[0.6rem] text-text-dim uppercase tracking-wider flex items-center gap-1.5 mt-4 cursor-pointer">
+        <label className="font-mono text-xs text-text-dim uppercase tracking-wider flex items-center gap-1.5 min-h-10 mt-4 cursor-pointer">
           <input
             type="checkbox"
             checked={isPerDay}
@@ -352,10 +352,10 @@ export default function MonthComparison({ config, cacheRevision }: MonthComparis
             <table className="w-full font-mono text-xs">
               <thead>
                 <tr className="border-b border-border">
-                  <th className="text-left py-2 pr-4 text-text-dim font-medium uppercase tracking-wider text-[0.6rem]">Metrika</th>
-                  <th className="text-right py-2 px-2 text-cyan font-medium">{formatMonthLabel(monthKeyA)}</th>
-                  <th className="text-right py-2 px-2 text-amber font-medium">{formatMonthLabel(monthKeyB)}</th>
-                  <th className="text-right py-2 pl-4 text-text-dim font-medium">Razlika</th>
+                  <th scope="col" className="text-left py-2 pr-4 text-text-dim font-medium uppercase tracking-wider text-xs">Metrika</th>
+                  <th scope="col" className="text-right py-2 px-2 text-cyan font-medium">{formatMonthLabel(monthKeyA)}</th>
+                  <th scope="col" className="text-right py-2 px-2 text-amber font-medium">{formatMonthLabel(monthKeyB)}</th>
+                  <th scope="col" className="text-right py-2 pl-4 text-text-dim font-medium">Razlika</th>
                 </tr>
               </thead>
               <tbody>
@@ -374,8 +374,8 @@ export default function MonthComparison({ config, cacheRevision }: MonthComparis
           {/* Side-by-side bar chart */}
           {chartData && (
             <div className="mb-5">
-              <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Pregled po kategorijama</h4>
-              <div className="h-[220px] sm:h-[260px]">
+              <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Pregled po kategorijama</h4>
+              <div role="img" aria-label="Grafikon: Pregled po kategorijama" className="h-[220px] sm:h-[260px]">
                 <Bar data={chartData} options={chartOptions} />
               </div>
             </div>
@@ -384,8 +384,8 @@ export default function MonthComparison({ config, cacheRevision }: MonthComparis
           {/* Daily production overlay */}
           {dailyChartData && (
             <div>
-              <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Dnevna proizvodnja — preklapanje</h4>
-              <div className="h-[220px] sm:h-[260px]">
+              <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Dnevna proizvodnja — preklapanje</h4>
+              <div role="img" aria-label="Grafikon: Dnevna proizvodnja — preklapanje" className="h-[220px] sm:h-[260px]">
                 <Line data={dailyChartData} options={dailyChartOptions} />
               </div>
             </div>

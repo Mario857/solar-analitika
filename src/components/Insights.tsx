@@ -101,7 +101,7 @@ export default function Insights({
       <h3 className="font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-4">Uvidi</h3>
       {items.map((item, index) => (
         <div key={index} className="text-xs py-1.5 border-b border-border leading-relaxed flex gap-2.5 items-baseline last:border-b-0">
-          <span className={`inline-block font-mono text-[0.55rem] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 ${TAG_STYLE_MAP[item.tagClass] || ""}`}>{item.tag}</span>
+          <span className={`inline-block font-mono text-xs font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 ${TAG_STYLE_MAP[item.tagClass] || ""}`}>{item.tag}</span>
           <span>{item.text}</span>
         </div>
       ))}

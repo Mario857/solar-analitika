@@ -163,24 +163,24 @@ export default function RoiCalculator({ analysis, systemCostEur, selectedMonth, 
       {/* Summary cards */}
       <div className="grid grid-cols-2 gap-3 mb-4 sm:grid-cols-4 sm:gap-4 sm:mb-6">
         <div className="metric-card accent-green bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Mjerena ušteda</div>
+          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Mjerena ušteda</div>
           <div className="font-mono text-lg font-bold text-green">
             {analysis.measuredMonthlySavingsEur.toFixed(2)} <span className="text-xs font-normal text-text-dim">€/mj</span>
           </div>
         </div>
         <div className="metric-card accent-amber bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Godišnja procjena</div>
+          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Godišnja procjena</div>
           <div className="font-mono text-lg font-bold text-amber">
             {analysis.estimatedAnnualSavingsEur.toFixed(0)} <span className="text-xs font-normal text-text-dim">€/god</span>
           </div>
         </div>
         <div className="metric-card accent-cyan bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Povrat investicije</div>
+          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Povrat investicije</div>
           <div className="font-mono text-lg font-bold text-cyan">{paybackLabel}</div>
-          <div className="font-mono text-[0.55rem] text-text-dim mt-0.5">diskontirano: {discountedPaybackLabel}</div>
+          <div className="font-mono text-xs text-text-dim mt-0.5">diskontirano: {discountedPaybackLabel}</div>
         </div>
         <div className="metric-card accent-purple bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Godišnji ROI</div>
+          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Godišnji ROI</div>
           <div className="font-mono text-lg font-bold text-purple">
             {analysis.annualRoiPercent.toFixed(1)} <span className="text-xs font-normal text-text-dim">%</span>
           </div>
@@ -213,13 +213,13 @@ export default function RoiCalculator({ analysis, systemCostEur, selectedMonth, 
             />
           </div>
           <div className="flex justify-between mt-2">
-            <span className="font-mono text-[0.6rem] text-text-dim">0 €</span>
-            <span className="font-mono text-[0.6rem] text-text-dim">
+            <span className="font-mono text-xs text-text-dim">0 €</span>
+            <span className="font-mono text-xs text-text-dim">
               {isPaybackReached
                 ? "Investicija otplaćena!"
                 : `Preostalo: ${remainingToPayback.toFixed(0)} €`}
             </span>
-            <span className="font-mono text-[0.6rem] text-text-dim">{systemCostEur.toFixed(0)} €</span>
+            <span className="font-mono text-xs text-text-dim">{systemCostEur.toFixed(0)} €</span>
           </div>
         </div>
       )}
@@ -227,7 +227,7 @@ export default function RoiCalculator({ analysis, systemCostEur, selectedMonth, 
       {/* Cumulative savings vs system cost chart */}
       <div className={sectionBox}>
         <h3 className={sectionHeading}>Projekcija kumulativne uštede</h3>
-        <div className="relative w-full min-h-[250px] sm:min-h-[320px]">
+        <div role="img" aria-label="Grafikon: Projekcija kumulativne uštede" className="relative w-full min-h-[250px] sm:min-h-[320px]">
           <Line data={chartData} options={CHART_OPTIONS} />
         </div>
         <p className={noteText}>
@@ -239,7 +239,7 @@ export default function RoiCalculator({ analysis, systemCostEur, selectedMonth, 
       {/* Seasonal savings distribution */}
       <div className={sectionBox}>
         <h3 className={sectionHeading}>Sezonska raspodjela uštede</h3>
-        <div className="relative w-full min-h-[200px] sm:min-h-[260px]">
+        <div role="img" aria-label="Grafikon: Sezonska raspodjela uštede" className="relative w-full min-h-[200px] sm:min-h-[260px]">
           <Line data={seasonalChartData} options={CHART_OPTIONS} />
         </div>
         <p className={noteText}>
@@ -254,27 +254,27 @@ export default function RoiCalculator({ analysis, systemCostEur, selectedMonth, 
         <h3 className={sectionHeading}>Pretpostavke</h3>
         <div className="grid gap-2">
           <div className="flex gap-2 items-baseline">
-            <span className="font-mono text-[0.55rem] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-amber/20 text-amber">Baza</span>
+            <span className="font-mono text-xs font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-amber/20 text-amber">Baza</span>
             <span className="font-mono text-xs text-text">
               {measuredBasisText}
             </span>
           </div>
           <div className="flex gap-2 items-baseline">
-            <span className="font-mono text-[0.55rem] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-blue/20 text-blue">Sezona</span>
+            <span className="font-mono text-xs font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-blue/20 text-blue">Sezona</span>
             <span className="font-mono text-xs text-text">
               Mjeseci bez podataka procijenjeni su sezonskim udjelom proizvodnje za kontinentalnu Hrvatsku,
               skaliranim tako da odgovara stvarno izmjerenim mjesecima.
             </span>
           </div>
           <div className="flex gap-2 items-baseline">
-            <span className="font-mono text-[0.55rem] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-cyan/20 text-cyan">Cijene</span>
+            <span className="font-mono text-xs font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-cyan/20 text-cyan">Cijene</span>
             <span className="font-mono text-xs text-text">
               Rast cijena energije {analysis.priceInflationPercent.toFixed(1)} %/god,
               degradacija panela {analysis.panelDegradationPercent.toFixed(1)} %/god.
             </span>
           </div>
           <div className="flex gap-2 items-baseline">
-            <span className="font-mono text-[0.55rem] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-purple/20 text-purple">Diskont</span>
+            <span className="font-mono text-xs font-bold px-1.5 py-0.5 rounded uppercase tracking-wide shrink-0 bg-purple/20 text-purple">Diskont</span>
             <span className="font-mono text-xs text-text">
               Diskontirani povrat koristi stopu {analysis.discountRatePercent.toFixed(1)} %/god — vrijednost novca kroz vrijeme.
             </span>

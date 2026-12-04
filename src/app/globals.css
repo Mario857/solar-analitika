@@ -9,14 +9,16 @@
   --color-border: #1c2a3c;
   --color-border-accent: #283c52;
   --color-text: #bcc8d6;
-  --color-text-dim: #516274;
+  /* text-dim, red and purple are used as text: tuned to stay >= 4.5:1 (WCAG AA)
+     against background and surface-1/2 */
+  --color-text-dim: #8496aa;
   --color-text-bright: #e4ecf4;
   --color-amber: #f0a420;
   --color-green: #27c96a;
-  --color-red: #e04040;
+  --color-red: #ea5a5a;
   --color-blue: #3090d8;
   --color-cyan: #15b89a;
-  --color-purple: #9050b0;
+  --color-purple: #ad78cc;
   --color-orange: #e07830;
 
   /* Fonts */
@@ -171,7 +173,7 @@ table {
 }
 th {
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 1px;
   color: var(--color-text-dim);
@@ -186,7 +188,7 @@ th {
 }
 td {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   padding: 5px 10px;
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
@@ -227,6 +229,26 @@ tr:hover td {
   th,
   td {
     padding: 4px 6px;
-    font-size: 0.6rem;
+    /* 12px floor keeps table numbers legible on phones; tables scroll horizontally */
+    font-size: 0.75rem;
+  }
+}
+
+/* Users who ask the OS for less motion get no pulsing, spinning or smooth scrolling.
+   The spinner keeps a static ring so loading state stays visible. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .heatmap-cell:hover {
+    transform: none;
   }
 }

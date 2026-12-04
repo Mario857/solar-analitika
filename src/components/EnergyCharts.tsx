@@ -84,14 +84,14 @@ export default function EnergyCharts({ sortedDays, derived, hasFusionSolar }: En
   return (
     <>
       <div className={sectionBox}>
-        <h3 className={sectionHeading}>Proizvodnja vs Potrošnja kuće</h3>
-        <div className="relative w-full min-h-[220px] sm:min-h-[260px]">
+        <h3 className={sectionHeading}>Proizvodnja naspram potrošnje kuće</h3>
+        <div role="img" aria-label="Grafikon: Proizvodnja naspram potrošnje kuće" className="relative w-full min-h-[220px] sm:min-h-[260px]">
           <Bar data={productionVsConsumptionData} options={CHART_OPTIONS} />
         </div>
       </div>
       <div className={sectionBox}>
         <h3 className={sectionHeading}>Samodostatnost po danu (%)</h3>
-        <div className="relative w-full min-h-[220px] sm:min-h-[260px]">
+        <div role="img" aria-label="Grafikon: Samodostatnost po danu (%)" className="relative w-full min-h-[220px] sm:min-h-[260px]">
           <Bar data={selfSufficiencyData} options={sufficiencyChartOptions} />
         </div>
       </div>

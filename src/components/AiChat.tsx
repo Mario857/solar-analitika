@@ -195,7 +195,7 @@ export default function AiChat({
         {SUGGESTED_QUESTIONS.map((question) => (
           <button
             key={question}
-            className="font-mono text-xs text-left text-text-dim border border-border rounded-sm px-3 py-2 cursor-pointer transition-all duration-150 hover:text-amber hover:border-amber/50"
+            className="font-mono text-xs text-left min-h-10 text-text-dim border border-border rounded-sm px-3 py-2 cursor-pointer transition-all duration-150 hover:text-amber hover:border-amber/50"
             onClick={() => sendMessage(question)}
             disabled={isStreaming}
           >
@@ -227,13 +227,13 @@ export default function AiChat({
     ) : null;
 
   const errorNotice = errorText ? (
-    <p className="font-mono text-xs text-red leading-normal mb-3 break-words">{errorText}</p>
+    <p role="alert" className="font-mono text-xs text-red leading-normal mb-3 break-words">{errorText}</p>
   ) : null;
 
   const clearButton =
     messages.length > 0 && !isStreaming ? (
       <button
-        className="font-mono text-xs text-text-dim border border-border rounded-sm px-3 py-2.5 cursor-pointer transition-all duration-150 hover:text-red hover:border-red/50"
+        className="font-mono text-xs min-h-10 text-text-dim border border-border rounded-sm px-3 py-2.5 cursor-pointer transition-all duration-150 hover:text-red hover:border-red/50"
         onClick={() => {
           setMessages([]);
           setErrorText("");
@@ -253,8 +253,12 @@ export default function AiChat({
       {suggestionButtons}
       {messageList}
       {errorNotice}
+      <label htmlFor="ai-chat-question" className="sr-only">
+        Pitanje za AI asistenta
+      </label>
       <div className="flex gap-2 items-end">
         <textarea
+          id="ai-chat-question"
           className="bg-background border border-border rounded-sm px-3 py-2.5 text-text font-body text-sm outline-none transition-all duration-150 w-full resize-y min-h-[44px] focus:border-amber focus:shadow-[0_0_0_2px_rgba(240,164,32,0.2)]"
           rows={2}
           value={inputText}
@@ -264,7 +268,7 @@ export default function AiChat({
           disabled={!hasApiKey || isStreaming}
         />
         <button
-          className="bg-amber text-background border-none rounded-sm px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] disabled:opacity-35 disabled:cursor-wait"
+          className="bg-amber text-background border-none rounded-sm min-h-10 px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] disabled:opacity-35 disabled:cursor-wait"
           onClick={() => sendMessage(inputText)}
           disabled={!hasApiKey || isStreaming || !inputText.trim()}
         >

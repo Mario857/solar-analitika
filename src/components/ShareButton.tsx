@@ -85,19 +85,34 @@ export default function ShareButton({ targetId, fileName = "solar-analitika" }: 
     error: "Greška",
   };
 
+  /* Visible text is terse ("Podijeli", "..."), so screen readers get a fuller description of what happens */
+  const accessibleLabelMap: Record<typeof status, string> = {
+    idle: "Podijeli sliku ove sekcije",
+    capturing: "Izrada slike u tijeku",
+    done: "Slika spremljena",
+    error: "Greška pri izradi slike",
+  };
+
+  /* aria-label changes are not announced, so outcome is mirrored into a status region */
+  const statusAnnouncement = status === "idle" ? "" : accessibleLabelMap[status];
+
   return (
-    <button
-      onClick={handleShare}
-      disabled={status === "capturing"}
-      className="no-screenshot inline-flex items-center gap-1.5 font-mono text-[0.65rem] text-text-dim bg-surface-2 border border-border px-2.5 py-1 rounded-sm cursor-pointer transition-all duration-150 hover:text-text hover:border-border-accent hover:bg-surface-1 disabled:opacity-50 disabled:cursor-wait"
-    >
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8" />
-        <polyline points="16 6 12 2 8 6" />
-        <line x1="12" y1="2" x2="12" y2="15" />
-      </svg>
-      {labelMap[status]}
-    </button>
+    <>
+      <button
+        onClick={handleShare}
+        aria-label={accessibleLabelMap[status]}
+        disabled={status === "capturing"}
+        className="no-screenshot inline-flex items-center gap-1.5 min-h-10 font-mono text-xs text-text-dim bg-surface-2 border border-border px-2.5 py-1 rounded-sm cursor-pointer transition-all duration-150 hover:text-text hover:border-border-accent hover:bg-surface-1 disabled:opacity-50 disabled:cursor-wait"
+      >
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8" />
+          <polyline points="16 6 12 2 8 6" />
+          <line x1="12" y1="2" x2="12" y2="15" />
+        </svg>
+        {labelMap[status]}
+      </button>
+      <span role="status" className="sr-only">{statusAnnouncement}</span>
+    </>
   );
 }
 

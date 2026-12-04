@@ -156,23 +156,23 @@ export default function LoadShiftInsights({ analysis, hasFusionSolar }: LoadShif
       {/* Summary cards */}
       <div className="grid grid-cols-2 gap-3 mb-4 sm:grid-cols-3 sm:gap-4 sm:mb-6">
         <div className="metric-card accent-green bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Višak solara/dan</div>
+          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Višak solara/dan</div>
           <div className="font-mono text-lg font-bold text-green">{analysis.excessSolarExportKwh.toFixed(1)} <span className="text-xs font-normal text-text-dim">kWh</span></div>
         </div>
         <div className="metric-card accent-red bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Mreža za solara/dan</div>
+          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Mreža za solara/dan</div>
           <div className="font-mono text-lg font-bold text-red">{analysis.gridConsumptionDuringSolarKwh.toFixed(1)} <span className="text-xs font-normal text-text-dim">kWh</span></div>
         </div>
         <div className="metric-card accent-cyan bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Pomakljivo/dan</div>
+          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Pomakljivo/dan</div>
           <div className="font-mono text-lg font-bold text-cyan">{analysis.shiftableDailyKwh.toFixed(1)} <span className="text-xs font-normal text-text-dim">kWh</span></div>
         </div>
       </div>
 
       {/* Generation vs Consumption overlay */}
       <div className={sectionBox}>
-        <h3 className={sectionHeading}>Prosječni satni profil — proizvodnja vs. potrošnja</h3>
-        <div className="relative w-full min-h-[220px] sm:min-h-[280px]">
+        <h3 className={sectionHeading}>Prosječni satni profil — proizvodnja naspram potrošnje</h3>
+        <div role="img" aria-label="Grafikon: Prosječni satni profil — proizvodnja naspram potrošnje" className="relative w-full min-h-[220px] sm:min-h-[280px]">
           <Bar data={overlayChartData} options={CHART_OPTIONS} />
         </div>
         <p className={noteText}>
@@ -184,7 +184,7 @@ export default function LoadShiftInsights({ analysis, hasFusionSolar }: LoadShif
       {/* Shifting potential */}
       <div className={sectionBox}>
         <h3 className={sectionHeading}>Potencijal za pomicanje potrošnje</h3>
-        <div className="relative w-full min-h-[220px] sm:min-h-[280px]">
+        <div role="img" aria-label="Grafikon: Potencijal za pomicanje potrošnje" className="relative w-full min-h-[220px] sm:min-h-[280px]">
           <Bar data={shiftingChartData} options={CHART_OPTIONS} />
         </div>
         <p className={noteText}>
@@ -197,12 +197,12 @@ export default function LoadShiftInsights({ analysis, hasFusionSolar }: LoadShif
         <h3 className={sectionHeading}>Preporučeni sati</h3>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="bg-surface-2 border border-border rounded-default p-4">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-2">Najbolji sati za uređaje</div>
+            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-2">Najbolji sati za uređaje</div>
             <div className="font-mono text-base font-bold text-green">{bestHoursText}</div>
             <p className={noteText}>Sati s najviše viška solarne energije — idealno za perilicu, bojler, punjenje EV-a.</p>
           </div>
           <div className="bg-surface-2 border border-border rounded-default p-4">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-2">Najveća večernja potrošnja</div>
+            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-2">Najveća večernja potrošnja</div>
             <div className="font-mono text-base font-bold text-blue">{peakGridHoursText}</div>
             <p className={noteText}>Večernji sati s najvećom potrošnjom iz mreže — kandidati za prebacivanje na solarne sate.</p>
           </div>

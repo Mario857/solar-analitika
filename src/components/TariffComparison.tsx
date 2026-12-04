@@ -12,7 +12,7 @@ interface TariffComparisonProps {
 
 const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
 const cardBox = "bg-surface-2 border border-border rounded-sm p-3 sm:p-4";
-const cardLabel = "font-mono text-[0.6rem] text-text-dim uppercase tracking-wider";
+const cardLabel = "font-mono text-xs text-text-dim uppercase tracking-wider";
 const cardValue = "font-mono text-sm sm:text-base font-bold mt-1";
 const rowClasses = "flex justify-between py-1.5 font-mono text-xs sm:text-sm";
 
@@ -79,11 +79,11 @@ export default function TariffComparison({ comparison, activeTariffModel }: Tari
       <div className="bg-surface-2 border border-border-accent rounded-sm p-3 mb-5">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
-            <span className="font-mono text-[0.6rem] text-text-dim uppercase tracking-wider">Povoljniji model sa solarom</span>
+            <span className="font-mono text-xs text-text-dim uppercase tracking-wider">Povoljniji model sa solarom</span>
             <div className="font-mono text-sm font-bold text-amber mt-0.5">{winnerLabel}</div>
           </div>
           <div className="text-right">
-            <span className="font-mono text-[0.6rem] text-text-dim uppercase tracking-wider">Razlika</span>
+            <span className="font-mono text-xs text-text-dim uppercase tracking-wider">Razlika</span>
             <div className="font-mono text-sm font-bold text-green mt-0.5">{savingsDifference.toFixed(2)} €/mj.</div>
           </div>
         </div>
@@ -97,7 +97,7 @@ export default function TariffComparison({ comparison, activeTariffModel }: Tari
           <div className={`${cardValue} ${cheaperWithSolar === "single" ? "text-green" : "text-text"}`}>
             {singleTariffBill.effectiveCostEur.toFixed(2)} €
           </div>
-          <div className="font-mono text-[0.55rem] text-text-dim mt-1">
+          <div className="font-mono text-xs text-text-dim mt-1">
             Neto: {singleTariffBill.netBilledKwh.toFixed(0)} kWh
           </div>
         </div>
@@ -106,7 +106,7 @@ export default function TariffComparison({ comparison, activeTariffModel }: Tari
           <div className={`${cardValue} ${cheaperWithSolar === "dual" ? "text-green" : "text-text"}`}>
             {dualTariffBill.effectiveCostEur.toFixed(2)} €
           </div>
-          <div className="font-mono text-[0.55rem] text-text-dim mt-1">
+          <div className="font-mono text-xs text-text-dim mt-1">
             Neto VT {dualTariffBill.netHighTariffKwh.toFixed(0)} + NT {dualTariffBill.netLowTariffKwh.toFixed(0)} kWh
           </div>
         </div>
@@ -117,14 +117,14 @@ export default function TariffComparison({ comparison, activeTariffModel }: Tari
         <div className={cardBox}>
           <div className={cardLabel}>Plavi (JT) — bez solara</div>
           <div className={`${cardValue} text-text-dim`}>{comparison.singleTariffBillWithoutSolar.toFixed(2)} €</div>
-          <div className="font-mono text-[0.55rem] text-green mt-1">
+          <div className="font-mono text-xs text-green mt-1">
             Ušteda solara: {comparison.singleTariffSolarSavings.toFixed(2)} €
           </div>
         </div>
         <div className={cardBox}>
           <div className={cardLabel}>Bijeli (VT/NT) — bez solara</div>
           <div className={`${cardValue} text-text-dim`}>{comparison.dualTariffBillWithoutSolar.toFixed(2)} €</div>
-          <div className="font-mono text-[0.55rem] text-green mt-1">
+          <div className="font-mono text-xs text-green mt-1">
             Ušteda solara: {comparison.dualTariffSolarSavings.toFixed(2)} €
           </div>
         </div>
@@ -133,7 +133,7 @@ export default function TariffComparison({ comparison, activeTariffModel }: Tari
       {/* Detailed breakdown comparison */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-8 mb-5">
         <div>
-          <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-2 pb-1.5 border-b border-border">Plavi JT — stavke</h4>
+          <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-2 pb-1.5 border-b border-border">Plavi JT — stavke</h4>
           <div className={rowClasses}>
             <span className="text-text-dim">Energija</span>
             <span className="text-text font-medium">{singleTariffBill.energyCost.toFixed(2)} €</span>
@@ -164,7 +164,7 @@ export default function TariffComparison({ comparison, activeTariffModel }: Tari
           </div>
         </div>
         <div>
-          <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-2 pb-1.5 border-b border-border">Bijeli VT/NT — stavke</h4>
+          <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-2 pb-1.5 border-b border-border">Bijeli VT/NT — stavke</h4>
           <div className={rowClasses}>
             <span className="text-text-dim">Energija</span>
             <span className="text-text font-medium">{dualTariffBill.energyCost.toFixed(2)} €</span>
@@ -198,13 +198,13 @@ export default function TariffComparison({ comparison, activeTariffModel }: Tari
 
       {/* Chart */}
       <div>
-        <h4 className="font-mono text-[0.6rem] uppercase tracking-wider text-text-dim mb-3">Usporedba stavki računa</h4>
-        <div className="h-[250px] sm:h-[300px]">
+        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Usporedba stavki računa</h4>
+        <div role="img" aria-label="Grafikon: Usporedba stavki računa" className="h-[250px] sm:h-[300px]">
           <Bar data={chartData} options={CHART_OPTIONS} />
         </div>
       </div>
 
-      <p className="font-mono text-[0.55rem] text-text-dim mt-4">
+      <p className="font-mono text-xs text-text-dim mt-4">
         Usporedba koristi iste cijene za oba modela iz vaših postavki. Promijenite cijene u Postavkama za točniju usporedbu.
         Trenutni model: {activeLabel}.
       </p>

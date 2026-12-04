@@ -53,7 +53,7 @@ export default function HourlyProfile({ sortedDays, hourlyData, derived, hasFusi
     labels: Array.from({ length: HOURS_IN_DAY }, (_, i) => `${String(i).padStart(2, "0")}h`),
     datasets: [
       {
-        label: "Prosj. gen kW",
+        label: "Prosj. proizvodnja kW",
         data: averageGeneration.map((value: number) => +value.toFixed(3)),
         borderColor: "#f0a420",
         backgroundColor: "#f0a42020",
@@ -64,7 +64,7 @@ export default function HourlyProfile({ sortedDays, hourlyData, derived, hasFusi
       ...(hasConsumption
         ? [
             {
-              label: "Prosj. con kW",
+              label: "Prosj. potrošnja kW",
               data: averageConsumption.map((value: number) => +value.toFixed(3)),
               borderColor: "#3090d8",
               backgroundColor: "#3090d820",
@@ -144,17 +144,19 @@ export default function HourlyProfile({ sortedDays, hourlyData, derived, hasFusi
         <h3 className={sectionHeading}>Toplinska karta — proizvodnja (kW)</h3>
         <div className="overflow-x-auto scrollbar-hide">
           <div
+            role="img"
+            aria-label="Toplinska karta: prosječna proizvodnja po satu (retci) i danu (stupci)"
             className="grid gap-[2px] min-w-fit"
             style={{ gridTemplateColumns: `30px repeat(${sortedDays.length}, 1fr)` }}
           >
-            <div className="font-mono text-[0.5rem] text-text-dim flex items-center justify-center whitespace-nowrap" />
+            <div className="font-mono text-xs text-text-dim flex items-center justify-center whitespace-nowrap" />
             {sortedDays.map((day) => (
-              <div key={day} className="font-mono text-[0.5rem] text-text-dim flex items-center justify-center whitespace-nowrap">{day.slice(8)}</div>
+              <div key={day} className="font-mono text-xs text-text-dim flex items-center justify-center whitespace-nowrap">{day.slice(8)}</div>
             ))}
             {Array.from({ length: HEATMAP_HOUR_COUNT }, (_, index) => {
               const hour = index + HEATMAP_START_HOUR;
               return [
-                <div key={`lbl-${hour}`} className="font-mono text-[0.5rem] text-text-dim flex items-center justify-center whitespace-nowrap">
+                <div key={`lbl-${hour}`} className="font-mono text-xs text-text-dim flex items-center justify-center whitespace-nowrap">
                   {String(hour).padStart(2, "0")}
                 </div>,
                 ...sortedDays.map((dateKey) => {
@@ -180,13 +182,13 @@ export default function HourlyProfile({ sortedDays, hourlyData, derived, hasFusi
       </div>
       <div className={sectionBox}>
         <h3 className={sectionHeading}>Prosječni dnevni profil</h3>
-        <div className="relative w-full min-h-[220px] sm:min-h-[260px]">
+        <div role="img" aria-label="Grafikon: Prosječni dnevni profil" className="relative w-full min-h-[220px] sm:min-h-[260px]">
           <Line data={profileChartData} options={CHART_OPTIONS} />
         </div>
       </div>
       <div className={sectionBox}>
         <h3 className={sectionHeading}>Kumulativna proizvodnja</h3>
-        <div className="relative w-full min-h-[220px] sm:min-h-[260px]">
+        <div role="img" aria-label="Grafikon: Kumulativna proizvodnja" className="relative w-full min-h-[220px] sm:min-h-[260px]">
           <Line data={cumulativeChartData} options={CHART_OPTIONS} />
         </div>
       </div>
