@@ -311,9 +311,9 @@ function buildMetrics(
       explanation: `Najveća 15-minutna snaga predaje u mrežu u ${dayCountLabel}. ${SOURCE_HEP}`,
     },
     surplusCredit: {
-      // Otkup viška = HEP's payout for surplus energy fed into the grid beyond what net billing offsets
+      /* Net metering pays only the monthly surplus; net billing credits every delivered kWh */
       id: "surplusCredit",
-      label: "Otkup viška",
+      label: bill?.billingModel === "netBilling" ? "Vrijednost predane energije" : "Otkup viška",
       isAvailable: hasBill,
       value: formatNumberHr(surplusCreditEur, 2),
       subtitle: `€ (${formatNumberHr(surplusKwh, 0)} kWh)`,

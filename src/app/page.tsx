@@ -1244,7 +1244,7 @@ export default function Home() {
   ) : (
     <div className={sectionBox}>
       <h3 className={sectionHeading}>Energetski tok</h3>
-      <p className={noteText}>Pokrenite analizu.</p>
+      <p className={noteText}>Za ovaj mjesec još nema podataka.</p>
     </div>
   );
 
@@ -1258,14 +1258,14 @@ export default function Home() {
   ) : (
     <div className={sectionBox}>
       <h3 className={sectionHeading}>Detalji mjeseca</h3>
-      <p className={noteText}>Pokrenite analizu.</p>
+      <p className={noteText}>Za ovaj mjesec još nema podataka.</p>
     </div>
   );
 
   const tariffComparisonPanel = tariffComparison
     ? <TariffComparisonPanel comparison={tariffComparison} activeTariffModel={activeTariff.tariffModel} />
     : null;
-  const billEmptyMessage = hasData ? "Potrebni podaci preuzete energije." : "Pokrenite analizu.";
+  const billEmptyMessage = hasData ? "Potrebni podaci preuzete energije." : "Za ovaj mjesec još nema podataka.";
 
   const billContent = hasData && hasConsumption && bill && billWithoutSolar !== null ? (
     <>
@@ -1309,7 +1309,7 @@ export default function Home() {
   );
 
   const roiEmptyMessage = (() => {
-    if (!hasData) return "Pokrenite analizu.";
+    if (!hasData) return "Za ovaj mjesec još nema podataka.";
     if (config.systemCostEur <= 0) return "Unesite cijenu sustava u Postavkama.";
     return "Potrebni podaci preuzete energije i ušteda > 0 €.";
   })();

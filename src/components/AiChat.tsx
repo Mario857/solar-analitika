@@ -185,7 +185,7 @@ export default function AiChat({
   const noDataNotice = hasApiKey && !derived ? (
     <p className={`${noteText} mb-4`}>
       Nema učitanih podataka za odabrani mjesec — asistent će imati samo podatke iz predmemorije.
-      Pokrenite analizu u Pregledu za potpuni kontekst.
+      Podaci za ovaj mjesec još nisu učitani — dohvaćaju se automatski kad ste prijavljeni.
     </p>
   ) : null;
 

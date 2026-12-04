@@ -181,7 +181,7 @@ ${buildMonthTotalsSection(context.derived)}`);
 ${buildDailyTableSection(context.derived)}`);
   } else {
     sections.push(`## Selected month ${context.monthKey}
-No data loaded for the selected month. Tell the user to run the analysis ("Analiziraj") on the Dashboard tab first if they ask about it.`);
+No data loaded for the selected month. Data syncs automatically once the user is signed in (Postavke); tell them that if they ask about it.`);
   }
 
   if (context.bill) {
