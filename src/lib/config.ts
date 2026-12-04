@@ -282,6 +282,13 @@ export function expireCachedHepToken(): void {
   localStorage.setItem(TOKENS_KEY, JSON.stringify(existing));
 }
 
+/** Same as expireCachedHepToken, for a FusionSolar cookie the server no longer accepts */
+export function expireCachedFsCookie(): void {
+  const existing = loadCachedTokens();
+  existing.fsCookieExpiry = 0;
+  localStorage.setItem(TOKENS_KEY, JSON.stringify(existing));
+}
+
 export function clearCachedTokens(): void {
   localStorage.removeItem(TOKENS_KEY);
 }

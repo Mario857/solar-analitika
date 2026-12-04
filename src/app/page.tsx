@@ -19,7 +19,7 @@ import {
 import {
   saveConfig, resetConfig, resolveTariff,
   subscribeToConfig, getConfigSnapshot, getServerConfigSnapshot,
-  loadCachedTokens, saveCachedHepToken, saveCachedFsCookie, expireCachedHepToken,
+  loadCachedTokens, saveCachedHepToken, saveCachedFsCookie, expireCachedHepToken, expireCachedFsCookie,
   HEP_API_BASE, FUSION_SOLAR_API, MONTH_NAMES,
 } from "@/lib/config";
 import {
@@ -524,14 +524,41 @@ export default function Home() {
     let fusionSolarData: Record<string, FusionSolarDay> = {};
 
     if (fsCookie && currentConfig.fusionSolarStation) {
-      try {
-        const fusionSolarResponse = await fetchFusionSolarData(fsCookie, currentConfig.fusionSolarStation, month);
+      const station = currentConfig.fusionSolarStation;
+      const loadFusionSolarMonth = async (cookie: string) => {
+        const fusionSolarResponse = await fetchFusionSolarData(cookie, station, month);
         fusionSolarData = parseFusionSolarResponse(fusionSolarResponse, month);
         hasFusionSolarData = Object.keys(fusionSolarData).length > 0;
         lastFusionSolarFailureRef.current = hasFusionSolarData ? null : describeFusionSolarNoData();
+      };
+      try {
+        await loadFusionSolarMonth(fsCookie);
       } catch (error) {
         /* FusionSolar fetch failed — continue without it, but remember why */
         lastFusionSolarFailureRef.current = describeError("fs-data", error);
+        /* The cookie's local expiry is a guess; once the server rejects it, stop
+           trusting it and try the session login once before giving up. */
+        expireCachedFsCookie();
+        const freshCookie = await loginFusionSolarSilentlyOnce();
+        if (freshCookie) {
+          activeFsCookieRef.current = freshCookie;
+          try {
+            await loadFusionSolarMonth(freshCookie);
+          } catch (retryError) {
+            lastFusionSolarFailureRef.current = describeError("fs-data", retryError);
+          }
+        }
+      }
+    }
+
+    /* Panel production for days already fetched never changes. A refresh that
+       cannot reach FusionSolar must not wipe it — losing production turns
+       self-consumption, savings and the whole month's story into blanks. */
+    if (!hasFusionSolarData) {
+      const previouslyCached = await getCachedMonth(toMonthPrefix(month));
+      if (previouslyCached && previouslyCached.hasFusionSolar) {
+        fusionSolarData = previouslyCached.fusionSolarDaily;
+        hasFusionSolarData = true;
       }
     }
 
@@ -667,6 +694,24 @@ export default function Home() {
    * status line: cached token first, then one silent login with the session
    * credentials, and null when neither exists.
    */
+  function hasFusionSolarCredentials(): boolean {
+    return credentials.fusionSolarUsername !== "" && credentials.fusionSolarPassword !== "";
+  }
+
+  /** One silent FusionSolar login per credential set per visit; null without credentials */
+  function loginFusionSolarSilentlyOnce(): Promise<string | null> {
+    if (!hasFusionSolarCredentials()) return Promise.resolve(null);
+    const fusionSolarCredentialsKey = `${credentials.fusionSolarUsername}\n${credentials.fusionSolarPassword}`;
+    return loginSilentlyOnce(silentFusionSolarLoginRef, fusionSolarCredentialsKey, () => loginFusionSolar(credentials, true));
+  }
+
+  /* A month cached without panel production while a station is configured is
+     worth one more try as soon as FusionSolar is reachable again. */
+  function canFetchFusionSolar(): boolean {
+    if (!getConfigSnapshot().fusionSolarStation) return false;
+    return loadCachedTokens().fsCookieExpiry > Date.now() || hasFusionSolarCredentials();
+  }
+
   async function resolveBackgroundTokens(): Promise<ActiveTokens | null> {
     const cachedTokens = loadCachedTokens();
 
@@ -704,7 +749,8 @@ export default function Home() {
       return Date.now() - new Date(cached.cachedAt).getTime() > CURRENT_MONTH_MAX_AGE_MS;
     }
     if (checkedMonthKeysRef.current.has(monthKey)) return false;
-    return cached === null || isCachedMonthStale(cached);
+    const isMissingFusionSolar = cached !== null && !cached.hasFusionSolar && canFetchFusionSolar();
+    return cached === null || isCachedMonthStale(cached) || isMissingFusionSolar;
   }
 
   async function syncMonth(month: MonthSelection): Promise<MonthSyncResult> {
