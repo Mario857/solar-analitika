@@ -1,33 +1,82 @@
 "use client";
 
+import { useMemo } from "react";
 import { Bar } from "react-chartjs-2";
 import { CHART_OPTIONS } from "@/components/ChartSetup";
-import { LoadShiftAnalysis } from "@/lib/types";
+import CollapsibleDetails from "@/components/CollapsibleDetails";
+import { simulateBattery } from "@/lib/calculations";
+import { formatCroatianNumber } from "@/lib/croatianNumberFormat";
+import { BatteryConfig, DerivedMonthlyData, HourlySample, LoadShiftAnalysis, MonthSelection, TariffPrices } from "@/lib/types";
 
 interface LoadShiftInsightsProps {
   analysis: LoadShiftAnalysis;
   hasFusionSolar: boolean;
+  sortedDays: string[];
+  hourlyData: Record<string, Record<number, HourlySample>>;
+  derived: DerivedMonthlyData;
+  tariff: TariffPrices;
+  selectedMonth: MonthSelection;
 }
 
 const HOURS_IN_DAY = 24;
-const MIN_SHIFTABLE_KWH = 0.1;
+/** Below this the bill change is rounding noise, not a real saving */
+const MEANINGFUL_SAVINGS_EUR = 0.5;
 
-function formatHour(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00`;
+/**
+ * A lossless, practically unlimited battery moves every surplus kWh to a later
+ * hour of need — exactly what perfect load shifting would do. Pricing it with
+ * the user's own tariff gives the most that shifting could take off the bill,
+ * without assuming which billing model (netting or not) is in force.
+ */
+const PERFECT_SHIFTING_BATTERY: BatteryConfig = {
+  capacityKwh: 1000,
+  maxChargeRateKw: 1000,
+  maxDischargeRateKw: 1000,
+  roundTripEfficiency: 1,
+};
+
+const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
+const sectionHeading = "font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-3";
+const noteText = "font-mono text-xs text-text-dim leading-normal mt-3";
+const detailRow = "flex justify-between gap-4 py-1.5 font-mono text-xs sm:text-sm border-b border-border last:border-b-0";
+
+/**
+ * [11, 12, 13] → "11–14 h"; [10, 11, 14] → "10–12 i 14–15 h". Hours are slot
+ * starts, so each run ends one hour after its last slot. The top hours are
+ * ranked by power, not by time, and are not guaranteed to be adjacent — one
+ * min–max span would then cover hours that are not actually recommended.
+ */
+function formatHourRuns(hours: number[]): string {
+  const chronologicalHours = [...hours].sort((first, second) => first - second);
+  const runs: { startHour: number; endHour: number }[] = [];
+  for (const hour of chronologicalHours) {
+    const currentRun = runs[runs.length - 1];
+    if (currentRun && currentRun.endHour === hour) {
+      currentRun.endHour = hour + 1;
+    } else {
+      runs.push({ startHour: hour, endHour: hour + 1 });
+    }
+  }
+  return `${runs.map((run) => `${run.startHour}–${run.endHour}`).join(" i ")} h`;
 }
 
-function formatHourRange(hour: number): string {
-  return `${String(hour).padStart(2, "0")}–${String(hour + 1).padStart(2, "0")}h`;
-}
+export default function LoadShiftInsights({ analysis, hasFusionSolar, sortedDays, hourlyData, derived, tariff, selectedMonth }: LoadShiftInsightsProps) {
+  const maximumShiftingSavingsEur = useMemo(
+    () => simulateBattery(sortedDays, hourlyData, derived, tariff, PERFECT_SHIFTING_BATTERY, selectedMonth).monthlySavingsEur,
+    [sortedDays, hourlyData, derived, tariff, selectedMonth]
+  );
 
-export default function LoadShiftInsights({ analysis, hasFusionSolar }: LoadShiftInsightsProps) {
-  const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
-  const sectionHeading = "font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-4";
-  const noteText = "font-mono text-xs text-text-dim leading-normal mt-3";
+  if (!hasFusionSolar) {
+    return (
+      <div className={sectionBox}>
+        <h3 className={sectionHeading}>Što ako pomaknem potrošnju?</h3>
+        <p className={noteText}>Povežite FusionSolar za analizu pomaka potrošnje.</p>
+      </div>
+    );
+  }
 
-  const hourLabels = Array.from({ length: HOURS_IN_DAY }, (_, i) => `${String(i).padStart(2, "0")}h`);
+  const hourLabels = Array.from({ length: HOURS_IN_DAY }, (_, hourIndex) => `${String(hourIndex).padStart(2, "0")}h`);
 
-  /* --- Overlay chart: generation vs consumption per hour --- */
   const overlayChartData = {
     labels: hourLabels,
     datasets: [
@@ -50,7 +99,6 @@ export default function LoadShiftInsights({ analysis, hasFusionSolar }: LoadShif
     ],
   };
 
-  /* --- Shifting potential chart: excess solar vs shiftable consumption --- */
   const shiftingChartData = {
     labels: hourLabels,
     datasets: [
@@ -71,160 +119,54 @@ export default function LoadShiftInsights({ analysis, hasFusionSolar }: LoadShif
     ],
   };
 
-  const hasShiftingPotential = analysis.shiftableDailyKwh >= MIN_SHIFTABLE_KWH;
+  const hasBestHours = analysis.bestHoursForLoad.length > 0;
+  const headlineText = hasBestHours
+    ? `Najbolji sati za velike potrošače: ${formatHourRuns(analysis.bestHoursForLoad)}`
+    : "Ovaj mjesec nema sati s izraženim viškom solarne energije.";
 
-  const bestHoursText = analysis.bestHoursForLoad.length > 0
-    ? analysis.bestHoursForLoad.map(formatHourRange).join(", ")
+  const doesShiftingReduceBill = maximumShiftingSavingsEur > MEANINGFUL_SAVINGS_EUR;
+  const billEffectText = doesShiftingReduceBill
+    ? `Pomakom potrošnje u te sate račun se prema vašem modelu obračuna može smanjiti za najviše oko ${formatCroatianNumber(maximumShiftingSavingsEur, 2)} €/mj.`
+    : "Prema vašem modelu obračuna pomak potrošnje ne mijenja račun — povećava samo udio vlastite struje koju trošite.";
+  const applianceText = hasBestHours
+    ? `Tada u mrežu odlazi najviše viška (u prosjeku ${formatCroatianNumber(analysis.excessSolarExportKwh, 1)} kWh dnevno) — perilicu, sušilicu ili bojler uključite u tom razdoblju. `
+    : "";
+
+  const eveningPeakText = analysis.peakGridConsumptionHours.length > 0
+    ? formatHourRuns(analysis.peakGridConsumptionHours)
     : "—";
 
-  const peakGridHoursText = analysis.peakGridConsumptionHours.length > 0
-    ? analysis.peakGridConsumptionHours.map(formatHourRange).join(", ")
-    : "—";
-
-  /* Build recommendation items based on analysis */
-  interface Recommendation {
-    icon: string;
-    title: string;
-    description: string;
-    colorClass: string;
-  }
-
-  const recommendations: Recommendation[] = [];
-
-  if (analysis.bestHoursForLoad.length > 0) {
-    /* bestHoursForLoad is ranked by excess solar, not chronological — taking the
-       first and last entries as a range produced nonsense like "12:00–12:00". */
-    const startHour = formatHour(Math.min(...analysis.bestHoursForLoad));
-    const endHour = formatHour(Math.max(...analysis.bestHoursForLoad) + 1);
-    recommendations.push({
-      icon: "🔌",
-      title: "Perilica, sušilica, perilica posuđa",
-      description: `Pokrenite između ${startHour}–${endHour} kad je višak solara najveći.`,
-      colorClass: "text-green",
-    });
-  }
-
-  if (analysis.excessSolarExportKwh > 1) {
-    recommendations.push({
-      icon: "🔋",
-      title: "Baterija bi iskoristila višak",
-      description: `Prosječno ${analysis.excessSolarExportKwh.toFixed(1)} kWh/dan viška odlazi u mrežu umjesto u bateriju.`,
-      colorClass: "text-cyan",
-    });
-  }
-
-  if (analysis.peakGridConsumptionHours.length > 0) {
-    recommendations.push({
-      icon: "🌙",
-      title: "Večernja potrošnja",
-      description: `Najveća potrošnja iz mreže: ${peakGridHoursText}. Razmislite o prebacivanju dijela na solarne sate.`,
-      colorClass: "text-blue",
-    });
-  }
-
-  if (analysis.gridConsumptionDuringSolarKwh > 0.5) {
-    recommendations.push({
-      icon: "☀️",
-      title: "Potrošnja za vrijeme solara",
-      description: `${analysis.gridConsumptionDuringSolarKwh.toFixed(1)} kWh/dan uzimate iz mreže dok paneli rade — dio toga može pokriti solar.`,
-      colorClass: "text-orange",
-    });
-  }
-
-  /* Under "samoopskrba" net metering shifting consumption doesn't change the bill,
-     so the note explains why the analysis still matters instead of promising savings. */
-  const shiftingNote = hasShiftingPotential ? (
-    <p className={noteText}>
-      Prebacivanjem ~{analysis.shiftableDailyKwh.toFixed(1)} kWh/dan na solarne sate povećavate samopotrošnju.
-      Napomena: u modelu samoopskrbe (net metering) predana energija već umanjuje račun 1:1, a višak se
-      otkupljuje po cijeni energije — pomicanje potrošnje stoga ne mijenja račun. Analiza je korisna za
-      dimenzioniranje baterije i za buduće tarifne modele bez punog netiranja.
-    </p>
-  ) : null;
-
-  const noDataContent = !hasFusionSolar ? (
-    <div className={sectionBox}>
-      <h3 className={sectionHeading}>Optimizacija potrošnje</h3>
-      <p className={noteText}>Povežite FusionSolar za analizu optimizacije.</p>
-    </div>
-  ) : null;
-
-  if (noDataContent) return noDataContent;
+  const detailRows: { label: string; value: string }[] = [
+    { label: "Višak solara predan u mrežu", value: `${formatCroatianNumber(analysis.excessSolarExportKwh, 1)} kWh/dan` },
+    { label: "Uzeto iz mreže dok paneli rade", value: `${formatCroatianNumber(analysis.gridConsumptionDuringSolarKwh, 1)} kWh/dan` },
+    { label: "Potrošnja koju je moguće pomaknuti", value: `${formatCroatianNumber(analysis.shiftableDailyKwh, 1)} kWh/dan` },
+    { label: "Sati najveće večernje potrošnje iz mreže", value: eveningPeakText },
+  ];
 
   return (
-    <>
-      {/* Summary cards */}
-      <div className="grid grid-cols-2 gap-3 mb-4 sm:grid-cols-3 sm:gap-4 sm:mb-6">
-        <div className="metric-card accent-green bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Višak solara/dan</div>
-          <div className="font-mono text-lg font-bold text-green">{analysis.excessSolarExportKwh.toFixed(1)} <span className="text-xs font-normal text-text-dim">kWh</span></div>
-        </div>
-        <div className="metric-card accent-red bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Mreža za solara/dan</div>
-          <div className="font-mono text-lg font-bold text-red">{analysis.gridConsumptionDuringSolarKwh.toFixed(1)} <span className="text-xs font-normal text-text-dim">kWh</span></div>
-        </div>
-        <div className="metric-card accent-cyan bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-          <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Pomakljivo/dan</div>
-          <div className="font-mono text-lg font-bold text-cyan">{analysis.shiftableDailyKwh.toFixed(1)} <span className="text-xs font-normal text-text-dim">kWh</span></div>
-        </div>
+    <div className={sectionBox}>
+      <h3 className={sectionHeading}>Što ako pomaknem potrošnju?</h3>
+      <p className="text-base sm:text-lg font-semibold leading-snug text-text-bright mb-2">{headlineText}</p>
+      <p className="text-sm text-text leading-normal mb-5">{applianceText}{billEffectText}</p>
+
+      <div role="img" aria-label="Grafikon: prosječna proizvodnja i potrošnja iz mreže po satu" className="relative w-full min-h-[220px] sm:min-h-[280px]">
+        <Bar data={overlayChartData} options={CHART_OPTIONS} />
       </div>
 
-      {/* Generation vs Consumption overlay */}
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Prosječni satni profil — proizvodnja naspram potrošnje</h3>
-        <div role="img" aria-label="Grafikon: Prosječni satni profil — proizvodnja naspram potrošnje" className="relative w-full min-h-[220px] sm:min-h-[280px]">
-          <Bar data={overlayChartData} options={CHART_OPTIONS} />
-        </div>
-        <p className={noteText}>
-          Narančasto = prosječna proizvodnja po satu. Plavo = prosječna potrošnja iz mreže.
-          Preklapanje pokazuje koliko potrošnje pada u solarne sate.
-        </p>
-      </div>
-
-      {/* Shifting potential */}
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Potencijal za pomicanje potrošnje</h3>
-        <div role="img" aria-label="Grafikon: Potencijal za pomicanje potrošnje" className="relative w-full min-h-[220px] sm:min-h-[280px]">
-          <Bar data={shiftingChartData} options={CHART_OPTIONS} />
-        </div>
-        <p className={noteText}>
-          Zeleno = višak solara (slobodan kapacitet za uređaje). Crveno = potrošnja iz mreže tijekom solarnih sati (mogla bi se smanjiti).
-        </p>
-      </div>
-
-      {/* Best hours + peak grid hours */}
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Preporučeni sati</h3>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="bg-surface-2 border border-border rounded-default p-4">
-            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-2">Najbolji sati za uređaje</div>
-            <div className="font-mono text-base font-bold text-green">{bestHoursText}</div>
-            <p className={noteText}>Sati s najviše viška solarne energije — idealno za perilicu, bojler, punjenje EV-a.</p>
-          </div>
-          <div className="bg-surface-2 border border-border rounded-default p-4">
-            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-2">Najveća večernja potrošnja</div>
-            <div className="font-mono text-base font-bold text-blue">{peakGridHoursText}</div>
-            <p className={noteText}>Večernji sati s najvećom potrošnjom iz mreže — kandidati za prebacivanje na solarne sate.</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Recommendations */}
-      {recommendations.length > 0 && (
-        <div className={sectionBox}>
-          <h3 className={sectionHeading}>Preporuke</h3>
-          {recommendations.map((recommendation, index) => (
-            <div key={index} className="flex gap-3 items-start py-3 border-b border-border last:border-b-0">
-              <span className="text-lg shrink-0 leading-none mt-0.5">{recommendation.icon}</span>
-              <div>
-                <div className={`font-mono text-xs font-bold ${recommendation.colorClass}`}>{recommendation.title}</div>
-                <p className="font-mono text-xs text-text-dim leading-normal mt-1">{recommendation.description}</p>
-              </div>
+      <CollapsibleDetails summaryLabel="Detalji pomaka potrošnje">
+        <div className="mb-5">
+          {detailRows.map((row) => (
+            <div key={row.label} className={detailRow}>
+              <span className="text-text-dim">{row.label}</span>
+              <span className="text-text font-medium text-right">{row.value}</span>
             </div>
           ))}
-          {shiftingNote}
         </div>
-      )}
-    </>
+        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Slobodan višak i potrošnja iz mreže po satu</h4>
+        <div role="img" aria-label="Grafikon: višak solarne energije i potrošnja iz mreže tijekom solarnih sati" className="relative w-full min-h-[220px] sm:min-h-[280px]">
+          <Bar data={shiftingChartData} options={CHART_OPTIONS} />
+        </div>
+      </CollapsibleDetails>
+    </div>
   );
 }

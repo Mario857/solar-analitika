@@ -41,8 +41,8 @@ export const SECTIONS: SectionDefinition[] = [
     id: "analiza",
     label: "Analiza",
     views: [
-      { id: "hourly", label: "Satni profil", urlSlug: "satni", dependsOnMonth: true },
-      { id: "table", label: "Tablica", urlSlug: "tablica", dependsOnMonth: true },
+      /* Also hosts the daily table and CSV export that used to be the separate "Tablica" view */
+      { id: "hourly", label: "Detalji mjeseca", urlSlug: "satni", dependsOnMonth: true },
       { id: "compare", label: "Usporedba mjeseci", urlSlug: "usporedba", dependsOnMonth: false },
       { id: "yearly", label: "Godišnji pregled", urlSlug: "godisnji", dependsOnMonth: false },
     ],
@@ -57,10 +57,10 @@ export const SECTIONS: SectionDefinition[] = [
   },
   {
     id: "simulacije",
-    label: "Simulacije",
+    label: "Što ako",
     views: [
-      { id: "battery", label: "Baterija", urlSlug: "baterija", dependsOnMonth: true },
-      { id: "optimize", label: "Pomak potrošnje", urlSlug: "pomak", dependsOnMonth: true },
+      /* Battery simulation and load shifting answer the same question, so they share one page */
+      { id: "battery", label: "Što ako", urlSlug: "sto-ako", dependsOnMonth: true },
     ],
   },
   {
@@ -74,6 +74,16 @@ export const SECTIONS: SectionDefinition[] = [
     views: [{ id: "settings", label: "Postavke", urlSlug: "postavke", dependsOnMonth: false }],
   },
 ];
+
+/**
+ * Slugs of views that were merged into another view. Old shared links and
+ * bookmarks keep opening the page that now holds that content.
+ */
+const LEGACY_VIEW_SLUGS: Record<string, string> = {
+  baterija: "sto-ako",
+  pomak: "sto-ako",
+  tablica: "satni",
+};
 
 /** Sections that appear in the main tab row; settings is reached from the header instead */
 export const TAB_ROW_SECTIONS = SECTIONS.filter((section) => section.id !== "postavke");
@@ -110,7 +120,9 @@ function parseMonthParam(rawMonth: string | null): MonthSelection | null {
 export function parseNavigationSearch(search: string): NavigationState {
   const params = new URLSearchParams(search);
   const section = SECTIONS.find((candidate) => candidate.id === params.get("tab")) ?? DEFAULT_SECTION;
-  const view = section.views.find((candidate) => candidate.urlSlug === params.get("view")) ?? section.views[0];
+  const requestedSlug = params.get("view") ?? "";
+  const viewSlug = LEGACY_VIEW_SLUGS[requestedSlug] ?? requestedSlug;
+  const view = section.views.find((candidate) => candidate.urlSlug === viewSlug) ?? section.views[0];
   return { section, view, month: parseMonthParam(params.get("month")) };
 }
 
