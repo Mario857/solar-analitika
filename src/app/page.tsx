@@ -19,7 +19,7 @@ import {
 import {
   saveConfig, resetConfig, resolveTariff,
   subscribeToConfig, getConfigSnapshot, getServerConfigSnapshot,
-  loadCachedTokens, saveCachedHepToken, saveCachedFsCookie,
+  loadCachedTokens, saveCachedHepToken, saveCachedFsCookie, expireCachedHepToken,
   HEP_API_BASE, FUSION_SOLAR_API, MONTH_NAMES,
 } from "@/lib/config";
 import {
@@ -272,6 +272,8 @@ export default function Home() {
   /* Why HEP last failed (bad login, or an HTTP error from the data endpoint).
      Without this the generic "Nema podataka" hides the real cause — e.g. when
      HEP retired the /v1 path and every call started answering 405. */
+  /* Set when HEP answers 401/403 to a data request, i.e. the cached token is dead */
+  const wasHepTokenRejectedRef = useRef(false);
   const lastHepFailureRef = useRef<FriendlyError | null>(null);
   /* FusionSolar is optional, so its failures never stop the analysis — but
      without remembering why, the user only ever saw "FS —" with no next step. */
@@ -502,6 +504,11 @@ export default function Home() {
       generationRecords = await fetchHEPData(hepToken, currentConfig.meter, formattedMonth, "R");
     } catch (error) {
       lastHepFailureRef.current = describeError("hep-data", error);
+      const isTokenRejected = error instanceof HttpStatusError && (error.status === 401 || error.status === 403);
+      if (isTokenRejected) {
+        expireCachedHepToken();
+        wasHepTokenRejectedRef.current = true;
+      }
       return null;
     }
 
@@ -710,7 +717,17 @@ export default function Home() {
 
     /* The store, not this render's config: a sync started renders ago must still
        use the meter and station saved since */
-    const fetched = await fetchAndProcessMonth(month, tokens.hepToken, tokens.fsCookie, getConfigSnapshot());
+    wasHepTokenRejectedRef.current = false;
+    let fetched = await fetchAndProcessMonth(month, tokens.hepToken, tokens.fsCookie, getConfigSnapshot());
+    if (!fetched && wasHepTokenRejectedRef.current) {
+      /* HEP dropped the token before our guessed expiry. It is now marked expired,
+         so resolving again logs in with the session credentials if there are any;
+         without them the user is simply signed out — no point retrying month after month. */
+      wasHepTokenRejectedRef.current = false;
+      const freshTokens = await resolveBackgroundTokens();
+      if (!freshTokens) return { outcome: "signed-out", failure: null };
+      fetched = await fetchAndProcessMonth(month, freshTokens.hepToken, freshTokens.fsCookie, getConfigSnapshot());
+    }
     const monthKey = toMonthPrefix(month);
     if (fetched) {
       checkedMonthKeysRef.current.add(monthKey);

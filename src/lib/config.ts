@@ -270,6 +270,18 @@ export function saveCachedFsCookie(cookie: string): void {
   localStorage.setItem(TOKENS_KEY, JSON.stringify(existing));
 }
 
+/**
+ * Mark the cached HEP token as expired after HEP itself rejected it. The local
+ * expiry is only a guess: HEP can drop a token much earlier (e.g. after a login
+ * elsewhere), and trusting the guess leaves the app retrying a dead token.
+ * The token string is kept so "a login has happened before" stays knowable.
+ */
+export function expireCachedHepToken(): void {
+  const existing = loadCachedTokens();
+  existing.hepTokenExpiry = 0;
+  localStorage.setItem(TOKENS_KEY, JSON.stringify(existing));
+}
+
 export function clearCachedTokens(): void {
   localStorage.removeItem(TOKENS_KEY);
 }
