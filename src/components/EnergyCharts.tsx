@@ -2,6 +2,7 @@
 
 import { Bar } from "react-chartjs-2";
 import { CHART_OPTIONS } from "@/components/ChartSetup";
+import { DETAILS_SUMMARY_CLASSES } from "@/components/SettingsStyles";
 import { DerivedMonthlyData } from "@/lib/types";
 
 interface EnergyChartsProps {
@@ -79,6 +80,7 @@ export default function EnergyCharts({ sortedDays, derived, hasFusionSolar }: En
   };
 
   const sectionBox = "bg-surface-1 border border-border rounded-default p-4 mb-4 sm:p-6 sm:mb-6 md:p-8 md:mb-8";
+  const collapsedBox = "bg-surface-1 border border-border rounded-default px-4 py-2 mb-4 sm:px-6 sm:mb-6 md:px-8 md:mb-8";
   const sectionHeading = "font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-4";
 
   return (
@@ -89,12 +91,13 @@ export default function EnergyCharts({ sortedDays, derived, hasFusionSolar }: En
           <Bar data={productionVsConsumptionData} options={CHART_OPTIONS} />
         </div>
       </div>
-      <div className={sectionBox}>
-        <h3 className={sectionHeading}>Samodostatnost po danu (%)</h3>
-        <div role="img" aria-label="Grafikon: Samodostatnost po danu (%)" className="relative w-full min-h-[220px] sm:min-h-[260px]">
+      {/* Secondary view of the same days — collapsed so the screen leads with one or two charts */}
+      <details className={collapsedBox}>
+        <summary className={DETAILS_SUMMARY_CLASSES}>Samodostatnost po danu (%)</summary>
+        <div role="img" aria-label="Grafikon: Samodostatnost po danu (%)" className="relative w-full h-[220px] sm:h-[260px] mt-3">
           <Bar data={selfSufficiencyData} options={sufficiencyChartOptions} />
         </div>
-      </div>
+      </details>
     </>
   );
 }

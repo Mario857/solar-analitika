@@ -5,6 +5,7 @@ import { DegradationAnalysis } from "@/lib/types";
 import { CHART_OPTIONS } from "@/components/ChartSetup";
 import { MONTH_NAMES } from "@/lib/config";
 import ShareButton from "@/components/ShareButton";
+import { DETAILS_SUMMARY_CLASSES } from "@/components/SettingsStyles";
 
 interface DegradationPanelProps {
   analysis: DegradationAnalysis;
@@ -130,14 +131,18 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
     ? (1 - Math.pow(1 - analysis.annualDegradationRatePercent / 100, 25)) * 100
     : 0;
 
+  /* The page only renders this panel for a conclusive analysis (two full years,
+     enough same-month pairs), so there is no "unreliable" wording to handle. */
   const comparisonCount = analysis.comparisons.length;
-  const reliabilityNote = analysis.isReliable
-    ? `Analiza temeljena na ${comparisonCount} usporedbi istih mjeseci kroz godine (${analysis.firstMonth} — ${analysis.lastMonth}).`
-    : `Upozorenje: samo ${comparisonCount} usporedb${comparisonCount === 1 ? "a" : "e"} istog mjeseca kroz godine — potrebno je barem 6 za pouzdanu procjenu.`;
+  const reliabilityNote = `Analiza temeljena na ${comparisonCount} usporedbi istih mjeseci kroz godine (${analysis.firstMonth} — ${analysis.lastMonth}).`;
 
-  const unreliableHint = analysis.isReliable
-    ? ""
-    : " Dohvatite više mjeseci u Godišnjem pregledu za pouzdaniju analizu.";
+  const gaugeColor = (() => {
+    if (analysis.annualDegradationRatePercent <= 0.5) return "#00c896";
+    if (analysis.annualDegradationRatePercent <= 1.0) return "#f0a420";
+    return "#e05252";
+  })();
+  const projectedLossLabel = projectedLossAfter25Years > 0 ? `${projectedLossAfter25Years.toFixed(1)}%` : "—";
+  const projectedLossColor = projectedLossAfter25Years > 15 ? "text-red" : "text-cyan";
 
   return (
     <div id="share-degradation" className={sectionBox}>
@@ -147,7 +152,7 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
       </div>
 
       {/* Status banner */}
-      <div className="bg-surface-2 border border-border-accent rounded-sm p-3 mb-5">
+      <div className="bg-surface-2 border border-border-accent rounded-sm p-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <span className="font-mono text-xs text-text-dim uppercase tracking-wider">Godišnja degradacija</span>
@@ -169,11 +174,7 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
             className="h-full rounded-full transition-all duration-500"
             style={{
               width: `${Math.min(Math.max(analysis.annualDegradationRatePercent / 2, 0) * 100, 100)}%`,
-              background:
-                analysis.annualDegradationRatePercent <= 0 ? "#00c896"
-                : analysis.annualDegradationRatePercent <= 0.5 ? "#00c896"
-                : analysis.annualDegradationRatePercent <= 1.0 ? "#f0a420"
-                : "#e05252",
+              background: gaugeColor,
             }}
           />
         </div>
@@ -185,8 +186,12 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
         </div>
       </div>
 
+      {/* Three charts and nine figures behind one click — the rate above is the answer */}
+      <details className="mt-4 border-t border-border pt-2">
+        <summary className={DETAILS_SUMMARY_CLASSES}>Detalji i grafikoni</summary>
+
       {/* Summary cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5 mt-3">
         <div className={cardBox}>
           <div className={cardLabel}>Prosj. prinos</div>
           <div className={`${cardValue} text-amber`}>{averageYield.toFixed(1)} kWh/kWp</div>
@@ -207,9 +212,7 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
         </div>
         <div className={cardBox}>
           <div className={cardLabel}>Proj. gubitak 25g</div>
-          <div className={`${cardValue} ${projectedLossAfter25Years > 15 ? "text-red" : "text-cyan"}`}>
-            {projectedLossAfter25Years > 0 ? `${projectedLossAfter25Years.toFixed(1)}%` : "—"}
-          </div>
+          <div className={`${cardValue} ${projectedLossColor}`}>{projectedLossLabel}</div>
         </div>
       </div>
 
@@ -258,8 +261,8 @@ export default function DegradationPanel({ analysis, installedKwp }: Degradation
         Procjena uspoređuje isti kalendarski mjesec u različitim godinama, pa se sezonske razlike
         poništavaju same od sebe — bez pretpostavljenog sezonskog indeksa koji ne može odgovarati
         konkretnom krovu. Oznaka ± prikazuje rasap pojedinačnih usporedbi.
-        {unreliableHint}
       </p>
+      </details>
     </div>
   );
 }

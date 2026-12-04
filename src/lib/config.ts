@@ -33,6 +33,10 @@ export const DEFAULTS: Config = {
   tariffHistory: [],
   openRouterApiKey: "",
   openRouterModel: "anthropic/claude-sonnet-4.5",
+  /* Unset on purpose: guessing an orientation would produce a confident but
+     wrong efficiency verdict, so the app asks instead. */
+  panelTiltDegrees: null,
+  panelAzimuthDegrees: null,
 };
 
 const STORAGE_KEY = "solar4";

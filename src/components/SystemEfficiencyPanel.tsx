@@ -1,9 +1,10 @@
 "use client";
 
-import { Bar, Line } from "react-chartjs-2";
+import { Line } from "react-chartjs-2";
 import { SystemEfficiency } from "@/lib/types";
 import { CHART_OPTIONS } from "@/components/ChartSetup";
 import ShareButton from "@/components/ShareButton";
+import { DETAILS_SUMMARY_CLASSES } from "@/components/SettingsStyles";
 
 interface SystemEfficiencyPanelProps {
   efficiency: SystemEfficiency;
@@ -73,26 +74,12 @@ export default function SystemEfficiencyPanel({ efficiency, installedKwp }: Syst
     },
   };
 
-  /* Actual vs Theoretical bar chart */
-  const productionChartData = {
-    labels: dayLabels,
-    datasets: [
-      {
-        label: "Stvarna (kWh)",
-        data: efficiency.dailyEfficiency.map((d) => d.actualKwh),
-        backgroundColor: "#f0a420",
-        borderRadius: 2,
-      },
-      {
-        label: "Teoretska (kWh)",
-        data: efficiency.dailyEfficiency.map((d) => d.theoreticalKwh),
-        backgroundColor: "#3b82f640",
-        borderColor: "#3b82f6",
-        borderWidth: 1,
-        borderRadius: 2,
-      },
-    ],
-  };
+  const gaugeColor = (() => {
+    if (efficiency.performanceRatioPercent >= 85) return "#00c896";
+    if (efficiency.performanceRatioPercent >= 75) return "#22d3ee";
+    if (efficiency.performanceRatioPercent >= 60) return "#f0a420";
+    return "#e05252";
+  })();
 
   return (
     <div id="share-efficiency" className={sectionBox}>
@@ -102,7 +89,7 @@ export default function SystemEfficiencyPanel({ efficiency, installedKwp }: Syst
       </div>
 
       {/* Health status banner */}
-      <div className="bg-surface-2 border border-border-accent rounded-sm p-3 mb-5">
+      <div className="bg-surface-2 border border-border-accent rounded-sm p-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div>
             <span className="font-mono text-xs text-text-dim uppercase tracking-wider">Omjer učinka (PR)</span>
@@ -121,7 +108,7 @@ export default function SystemEfficiencyPanel({ efficiency, installedKwp }: Syst
             className="h-full rounded-full transition-all duration-500"
             style={{
               width: `${Math.min(efficiency.performanceRatioPercent, 100)}%`,
-              background: efficiency.performanceRatioPercent >= 85 ? "#00c896" : efficiency.performanceRatioPercent >= 75 ? "#22d3ee" : efficiency.performanceRatioPercent >= 60 ? "#f0a420" : "#e05252",
+              background: gaugeColor,
             }}
           />
         </div>
@@ -133,8 +120,12 @@ export default function SystemEfficiencyPanel({ efficiency, installedKwp }: Syst
         </div>
       </div>
 
+      {/* The verdict above is the answer; the figures behind it stay one click away */}
+      <details className="mt-4 border-t border-border pt-2">
+        <summary className={DETAILS_SUMMARY_CLASSES}>Detalji i dnevni grafikon</summary>
+
       {/* Summary cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5 mt-3">
         <div className={cardBox}>
           <div className={cardLabel}>Stvarna prod.</div>
           <div className={`${cardValue} text-amber`}>{efficiency.actualProductionKwh.toFixed(1)} kWh</div>
@@ -175,26 +166,19 @@ export default function SystemEfficiencyPanel({ efficiency, installedKwp }: Syst
       </div>
 
       {/* Daily PR chart */}
-      <div className="mb-5">
+      <div>
         <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Dnevni omjer učinka (PR)</h4>
         <div role="img" aria-label="Grafikon: Dnevni omjer učinka (PR)" className="h-[220px] sm:h-[260px]">
           <Line data={prChartData} options={prChartOptions} />
         </div>
       </div>
 
-      {/* Actual vs Theoretical chart */}
-      <div>
-        <h4 className="font-mono text-xs uppercase tracking-wider text-text-dim mb-3">Stvarna naspram teoretske proizvodnje</h4>
-        <div role="img" aria-label="Grafikon: Stvarna naspram teoretske proizvodnje" className="h-[220px] sm:h-[260px]">
-          <Bar data={productionChartData} options={CHART_OPTIONS} />
-        </div>
-      </div>
-
       <p className="font-mono text-xs text-text-dim mt-4">
-        Performance Ratio (PR) uspoređuje stvarnu proizvodnju s teoretskim maksimumom na temelju instalirane snage ({installedKwp} kWp) i solarne iradijancije (GHI) s Open-Meteo.
+        Performance Ratio (PR) uspoređuje stvarnu proizvodnju s teoretskim maksimumom na temelju instalirane snage ({installedKwp} kWp) i osunčanosti u ravnini panela (prema unesenom nagibu i orijentaciji) s Open-Meteo.
         Tipičan zdrav sustav: 75–85%. Gubici uključuju temperaturu, sjenu, prljavštinu, kablove i inverter.
         {coverageNote}
       </p>
+      </details>
     </div>
   );
 }

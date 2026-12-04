@@ -42,6 +42,9 @@ import {
   analyzeLoadShifting,
   compareTariffModels,
   calculateSystemEfficiency,
+  calculateExpectedProduction,
+  resolvePanelOrientation,
+  isDegradationConclusive,
   calculateDegradation,
   calculateRoi,
   calculateForecast,
@@ -79,6 +82,8 @@ import BatterySimulator from "@/components/BatterySimulator";
 import TariffComparisonPanel from "@/components/TariffComparison";
 import SystemEfficiencyPanel from "@/components/SystemEfficiencyPanel";
 import DegradationPanel from "@/components/DegradationPanel";
+import EfficiencySetupPrompt from "@/components/EfficiencySetupPrompt";
+import ExpectedProductionChart from "@/components/ExpectedProductionChart";
 import MonthComparison from "@/components/MonthComparison";
 import AiChat from "@/components/AiChat";
 import StatusLine from "@/components/StatusLine";
@@ -271,8 +276,14 @@ export default function Home() {
       const endDate = toLocalDateKey(clampedEnd);
 
       try {
+        /* Tilted irradiance is only requested once the user has entered how the
+           panels are mounted; without it the route answers exactly as before. */
+        const orientation = resolvePanelOrientation(config.panelTiltDegrees, config.panelAzimuthDegrees);
+        const orientationQuery = orientation
+          ? `&tilt=${orientation.tiltDegrees}&azimuth=${orientation.azimuthDegrees}`
+          : "";
         const response = await fetch(
-          `/api/weather?latitude=${config.latitude}&longitude=${config.longitude}&start_date=${startDate}&end_date=${endDate}`
+          `/api/weather?latitude=${config.latitude}&longitude=${config.longitude}&start_date=${startDate}&end_date=${endDate}${orientationQuery}`
         );
         if (!response.ok || cancelled) return;
         const data = await response.json();
@@ -298,7 +309,7 @@ export default function Home() {
 
     fetchWeather();
     return () => { cancelled = true; };
-  }, [hasData, selectedMonth, config.latitude, config.longitude]);
+  }, [hasData, selectedMonth, config.latitude, config.longitude, config.panelTiltDegrees, config.panelAzimuthDegrees]);
 
   /* Derive whole-history analyses from every cached month: panel degradation, and
      the measured monthly savings that anchor the ROI projection. Extrapolating ROI
@@ -889,8 +900,20 @@ export default function Home() {
     ? compareTariffModels(sortedDays, dailyData, activeTariff, selfConsumedForBill)
     : null;
 
-  const systemEfficiency = hasData && derived && hasFusionSolar
+  /* Efficiency and expected production are judged against irradiance in the
+     plane of the panels. Until tilt and azimuth are set neither is computed —
+     horizontal irradiance gave a false "possible losses" warning on tilted roofs.
+     The explicit orientation check also covers the moment after the user clears
+     the fields, while radiation fetched for the old orientation is still in state. */
+  const hasPanelOrientation = resolvePanelOrientation(config.panelTiltDegrees, config.panelAzimuthDegrees) !== null;
+  const canJudgeProduction = hasData && derived !== null && hasFusionSolar && hasPanelOrientation;
+  const systemEfficiency = canJudgeProduction && derived
     ? calculateSystemEfficiency(derived, weatherRadiation, config.installedKwp)
+    : null;
+  /* expectedProduction.actualVsExpectedPercent is the month-level "production vs
+     weather" figure, ready for the home screen to pick up. */
+  const expectedProduction = canJudgeProduction && derived
+    ? calculateExpectedProduction(derived, weatherRadiation, config.installedKwp)
     : null;
 
   const forecast = hasData && derived
@@ -960,16 +983,36 @@ export default function Home() {
   );
   const dashboardContent = setupWizard ?? monthDashboardContent ?? emptyDashboardContent;
 
-  const systemEfficiencyPanel = systemEfficiency
-    ? <SystemEfficiencyPanel efficiency={systemEfficiency} installedKwp={config.installedKwp} />
+  /* Specific yield needs no irradiance, so it can be shown even without a verdict */
+  const monthlySpecificYieldKwhPerKwp = derived && config.installedKwp > 0 && derived.totalSolarProduction > 0
+    ? derived.totalSolarProduction / config.installedKwp
     : null;
-  const degradationPanel = degradationAnalysis
+  const systemEfficiencyPanel = (() => {
+    if (!hasData || !derived || !hasFusionSolar) return null;
+    if (systemEfficiency) {
+      return <SystemEfficiencyPanel efficiency={systemEfficiency} installedKwp={config.installedKwp} />;
+    }
+    return (
+      <EfficiencySetupPrompt
+        hasPanelOrientation={hasPanelOrientation}
+        specificYieldKwhPerKwp={monthlySpecificYieldKwhPerKwp}
+        onOpenSettings={handleOpenSettings}
+      />
+    );
+  })();
+  const expectedProductionChart = expectedProduction
+    ? <ExpectedProductionChart analysis={expectedProduction} />
+    : null;
+  /* No placeholder on purpose: with under two years of history the "trend" is
+     just weather, and a panel saying so would only add noise to the screen. */
+  const degradationPanel = isDegradationConclusive(degradationAnalysis)
     ? <DegradationPanel analysis={degradationAnalysis} installedKwp={config.installedKwp} />
     : null;
 
   const energyContent = hasData && derived ? (
     <>
       <EnergyFlow derived={derived} hasFusionSolar={hasFusionSolar} />
+      {expectedProductionChart}
       <EnergyCharts sortedDays={sortedDays} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} />
       {systemEfficiencyPanel}
       {degradationPanel}
