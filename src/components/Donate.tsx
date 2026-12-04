@@ -3,39 +3,39 @@
 import { useState } from "react";
 
 const IBAN = "HR7124020063208975836";
+const COPIED_FEEDBACK_MS = 2000;
 
 interface DonateProps {
   iban?: string;
 }
 
+/* Rendered as a quiet footer line at the bottom of the page so it never competes with the dashboard */
 export default function Donate({ iban = IBAN }: DonateProps) {
   const [isCopied, setIsCopied] = useState(false);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(iban);
     setIsCopied(true);
-    setTimeout(() => setIsCopied(false), 2000);
+    setTimeout(() => setIsCopied(false), COPIED_FEEDBACK_MS);
   };
 
   const copyLabel = isCopied ? "Kopirano!" : "Kopiraj";
 
   return (
-    <div className="bg-surface-1 border border-border rounded-default p-4 sm:p-6 md:p-8">
-      <h3 className="font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-3">Podržite razvoj</h3>
-      <p className="font-mono text-xs text-text-dim leading-relaxed mb-4">
-        Solar Analitika je besplatna. Ako vam pomaže, podržite daljnji razvoj donacijom.
-      </p>
-
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="font-mono text-[0.6rem] text-text-dim font-bold">IBAN:</span>
-        <code className="font-mono text-[0.6rem] text-text bg-surface-2 px-2 py-1 rounded-sm select-all">{iban}</code>
+    <footer className="flex items-center justify-center gap-x-2 gap-y-1 flex-wrap border-t border-border pt-4 font-mono text-xs text-text-dim">
+      <span>Solar Analitika je besplatna — podržite razvoj donacijom:</span>
+      <span className="flex items-center gap-2">
+        <span>IBAN</span>
+        <code className="text-text bg-surface-2 px-1.5 py-0.5 rounded-sm select-all">{iban}</code>
         <button
+          type="button"
           onClick={handleCopy}
-          className="font-mono text-[0.6rem] text-text-dim bg-surface-2 px-2 py-1 rounded-sm border border-border cursor-pointer transition-all duration-150 hover:text-text hover:border-text-dim active:translate-y-px"
+          aria-live="polite"
+          className="text-text-dim bg-transparent px-1.5 py-0.5 rounded-sm border border-border cursor-pointer transition-colors duration-150 hover:text-text hover:border-text-dim"
         >
           {copyLabel}
         </button>
-      </div>
-    </div>
+      </span>
+    </footer>
   );
 }
