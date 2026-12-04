@@ -1035,7 +1035,9 @@ export default function Home() {
      suggest a filter that does nothing. Sticky from sm up so the month and the
      analyse button stay in reach while scrolling long panels; on phones it would
      cover too much of the screen. */
-  const monthBar = activeView.dependsOnMonth ? (
+  /* During first-run setup there is nothing to analyse yet, so the picker would only distract */
+  const isMonthBarVisible = activeView.dependsOnMonth && !isSetupWizardVisible;
+  const monthBar = isMonthBarVisible ? (
     <div className="flex gap-x-5 gap-y-3 items-center flex-wrap py-2 z-20 bg-background/95 sm:sticky sm:top-0">
       <MonthNav monthList={monthList} selectedMonth={selectedMonth} onPickMonth={handlePickMonth} onShiftMonth={handleShiftMonth} />
       <div className="flex gap-5 items-center flex-wrap">
