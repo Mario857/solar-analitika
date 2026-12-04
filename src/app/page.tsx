@@ -27,9 +27,10 @@ import {
   HttpStatusError,
   StatusMessage,
   describeError,
+  describeBackgroundSyncFailure,
   describeFusionSolarNoData,
-  describeMissingHepCredentials,
   describeNoDataForMonth,
+  describeSignInNeeded,
   toErrorStatus,
 } from "@/lib/errorMessages";
 import {
@@ -81,12 +82,74 @@ import DegradationPanel from "@/components/DegradationPanel";
 import MonthComparison from "@/components/MonthComparison";
 import AiChat from "@/components/AiChat";
 import StatusLine from "@/components/StatusLine";
+import SyncIndicator from "@/components/SyncIndicator";
 import SetupWizard from "@/components/SetupWizard";
 
 /** How many months the month picker shows at once */
 const MONTH_WINDOW_SIZE = 6;
 /* A year of history is what the yearly overview, degradation and ROI panels need */
 const SETUP_HISTORY_MONTH_COUNT = 12;
+/* Background sync keeps the same rolling year cached without anyone pressing a button */
+const BACKGROUND_SYNC_MONTH_COUNT = 12;
+/* HEP publishes new readings a few times a day at most, so re-fetching the month in
+   progress more often than this only costs requests */
+const CURRENT_MONTH_MAX_AGE_MS = 30 * 60 * 1000;
+
+/** Nothing to report: data is on screen and the month bar shows how fresh it is */
+const QUIET_STATUS: StatusMessage = { text: "", cls: "" };
+
+interface ActiveTokens {
+  hepToken: string;
+  fsCookie: string;
+}
+
+/** How one automatic month fetch ended — carried as a value so concurrent fetches
+    cannot overwrite each other's reason the way a shared ref would */
+type MonthSyncResult =
+  | { outcome: "fetched"; data: CachedMonthData }
+  /* HEP answered cleanly but has no readings for the month */
+  | { outcome: "no-data" }
+  | { outcome: "failed"; failure: FriendlyError }
+  /* No usable token; failure is set when a silent login was tried and rejected */
+  | { outcome: "signed-out"; failure: FriendlyError | null };
+
+/** Months the background sync still has to fetch; the first pending key is in flight */
+interface BackgroundSyncProgress {
+  completedMonths: number;
+  totalMonths: number;
+  pendingMonthKeys: string[];
+}
+
+/** One silent login per set of credentials per visit — a rejected password must
+    not be re-sent on every month change */
+interface SilentLoginAttempt {
+  credentialsKey: string;
+  tokenPromise: Promise<string | null>;
+  hasFailed: boolean;
+}
+
+interface SilentLoginAttemptRef {
+  current: SilentLoginAttempt | null;
+}
+
+function loginSilentlyOnce(
+  attemptRef: SilentLoginAttemptRef,
+  credentialsKey: string,
+  login: () => Promise<string | null>
+): Promise<string | null> {
+  const previousAttempt = attemptRef.current;
+  if (previousAttempt && previousAttempt.credentialsKey === credentialsKey) return previousAttempt.tokenPromise;
+  const attempt: SilentLoginAttempt = { credentialsKey, tokenPromise: login(), hasFailed: false };
+  /* The login helpers resolve to null on failure instead of rejecting */
+  attempt.tokenPromise.then((token) => { attempt.hasFailed = token === null; });
+  attemptRef.current = attempt;
+  return attempt.tokenPromise;
+}
+
+/** "2026-11" -> { year: 2026, month: 11 } */
+function parseMonthKey(monthKey: string): MonthSelection {
+  return { year: parseInt(monthKey.slice(0, 4)), month: parseInt(monthKey.slice(5, 7)) };
+}
 
 /** Everything the dashboard renders for one month — always replaced as a unit */
 interface MonthDataset {
@@ -118,14 +181,6 @@ function toLocalDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-/** "podaci od 4.12. 18:30" — tells the user how old the numbers on screen are */
-function formatDataFreshness(isoTimestamp: string): string {
-  const fetchedDate = new Date(isoTimestamp);
-  const hours = String(fetchedDate.getHours()).padStart(2, "0");
-  const minutes = String(fetchedDate.getMinutes()).padStart(2, "0");
-  return `podaci od ${fetchedDate.getDate()}.${fetchedDate.getMonth() + 1}. ${hours}:${minutes}`;
-}
-
 function getCurrentMonthSelection(): MonthSelection {
   const now = new Date();
   return { month: now.getMonth() + 1, year: now.getFullYear() };
@@ -136,10 +191,6 @@ function getValidCachedHepToken(): string {
   const cachedTokens = loadCachedTokens();
   const isTokenValid = cachedTokens.hepToken !== "" && cachedTokens.hepTokenExpiry > Date.now();
   return isTokenValid ? cachedTokens.hepToken : "";
-}
-
-function buildSuccessStatusText(hasFusionSolar: boolean): string {
-  return `HEP ✓ ${hasFusionSolar ? "FusionSolar ✓" : "FS —"}`;
 }
 
 /* Rendering the setup wizard on the server would flash it for returning users,
@@ -194,8 +245,7 @@ export default function Home() {
   );
 
   const [isLoading, setIsLoading] = useState(false);
-  const [status, setStatus] = useState<StatusMessage>({ text: "Unesite tokene u Postavkama", cls: "" });
-  const [isCached, setIsCached] = useState(false);
+  const [status, setStatus] = useState<StatusMessage>(QUIET_STATUS);
   /* Month key being fetched automatically; compared to the selected month so a
      superseded fetch cannot leave the spinner running on another month */
   const [autoFetchMonthKey, setAutoFetchMonthKey] = useState<string | null>(null);
@@ -225,6 +275,22 @@ export default function Home() {
   /* Track a cache revision counter so YearlyOverview can react to new cached data */
   const [cacheRevision, setCacheRevision] = useState(0);
 
+  /* Bumped to (re)start the background sync: on open, when the tab becomes visible
+     again, and after a manual refresh obtained fresh tokens */
+  const [syncRequestCount, setSyncRequestCount] = useState(0);
+  /* Non-null while the background sync is fetching months other panels need */
+  const [backgroundSyncProgress, setBackgroundSyncProgress] = useState<BackgroundSyncProgress | null>(null);
+  /* Month fetches in flight, keyed by month: the selected-month loader and the
+     background sync share one request instead of fetching the same month twice */
+  const inFlightMonthSyncsRef = useRef(new Map<string, Promise<MonthSyncResult>>());
+  /* Months already fetched (or found empty) during this visit — never fetched
+     again automatically, only when the user presses refresh */
+  const checkedMonthKeysRef = useRef(new Set<string>());
+  /* The background sync outlives renders, so it reads the month on screen from here */
+  const selectedMonthKeyRef = useRef("");
+  const silentHepLoginRef = useRef<SilentLoginAttempt | null>(null);
+  const silentFusionSolarLoginRef = useRef<SilentLoginAttempt | null>(null);
+
   /* Weather-based GHI scale factors for production forecast */
   const [weatherScaleFactors, setWeatherScaleFactors] = useState<Record<string, number>>({});
   /* Raw daily radiation data for system efficiency calculation */
@@ -244,7 +310,6 @@ export default function Home() {
       hasFusionSolar: cached.hasFusionSolar,
       fetchedAt: cached.cachedAt,
     });
-    setIsCached(true);
   }
 
   /* Fetch weather radiation data for the current month to compute forecast scale factors */
@@ -473,115 +538,15 @@ export default function Home() {
     return cached;
   }
 
-  /** Login to HEP and return a fresh token, or null on failure */
-  /* Fetch with the cached token only — never a password login, which needs the
-     user's session credentials and should stay an explicit action. An effect event
-     so the month effect sees the latest config without re-running when it changes. */
-  const fetchMonthWithCachedToken = useEffectEvent(async (month: MonthSelection): Promise<CachedMonthData | null> => {
-    const hepToken = getValidCachedHepToken();
-    if (!hepToken) return null;
-    const cachedTokens = loadCachedTokens();
-    const fsCookie = cachedTokens.fsCookieExpiry > Date.now() ? cachedTokens.fsCookie : config.fusionSolarCookie;
-    return fetchAndProcessMonth(month, hepToken, fsCookie, config);
-  });
-
-  /* Show the selected month from cache, and fetch it automatically when a valid
-     cached token exists: missing months are fetched outright, and the current
-     month (which grows every day) is shown from cache then refreshed behind it. */
-  useEffect(() => {
-    let cancelled = false;
-    async function loadSelectedMonth() {
-      const monthKey = toMonthPrefix(selectedMonth);
-      const currentMonthKey = toMonthPrefix(getCurrentMonthSelection());
-      const cached = await getCachedMonth(monthKey);
-      if (cancelled) return;
-
-      /* "YYYY-MM" keys compare chronologically; HEP has nothing for future months */
-      const isFutureMonth = monthKey > currentMonthKey;
-      const canAutoFetch = !isFutureMonth && getValidCachedHepToken() !== "";
-      /* The current month grows daily; a stale month was cached before it was
-         complete or by older processing logic. Both are shown, then replaced. */
-      const shouldRefreshInBackground = cached !== null && (monthKey === currentMonthKey || isCachedMonthStale(cached));
-
-      if (cached) {
-        applyCachedData(cached);
-        setStatus({ text: "Predmemorija", cls: "cached" });
-      } else {
-        /* No cache for this month — clear stale data from previous month */
-        setDataset(EMPTY_DATASET);
-        setIsCached(false);
-      }
-
-      const shouldAutoFetch = canAutoFetch && (cached === null || shouldRefreshInBackground);
-      if (!shouldAutoFetch) {
-        setAutoFetchMonthKey(null);
-        if (!cached) setStatus({ text: "Nema podataka — kliknite Analiziraj", cls: "" });
-        return;
-      }
-
-      setAutoFetchMonthKey(monthKey);
-      const fetchingText = shouldRefreshInBackground ? "Predmemorija — osvježavanje..." : "Dohvaćanje podataka...";
-      setStatus({ text: fetchingText, cls: shouldRefreshInBackground ? "cached" : "" });
-
-      const fetched = await fetchMonthWithCachedToken(selectedMonth);
-      /* The fetch already wrote the cache, so other panels may use it even if the user moved on */
-      if (fetched) setCacheRevision((previous) => previous + 1);
-      if (cancelled) return;
-      setAutoFetchMonthKey(null);
-
-      if (fetched) {
-        applyCachedData(fetched);
-        setIsCached(false);
-        const fusionSolarWarning = fetched.hasFusionSolar ? null : lastFusionSolarFailureRef.current;
-        setStatus({ text: buildSuccessStatusText(fetched.hasFusionSolar), cls: "ok", warning: fusionSolarWarning });
-        return;
-      }
-      if (shouldRefreshInBackground) {
-        /* Cached data is still on screen — a failed refresh only needs a quiet note */
-        setStatus({ text: "Predmemorija — osvježavanje nije uspjelo", cls: "cached" });
-        return;
-      }
-      const monthLabel = `${MONTH_NAMES[selectedMonth.month]} ${selectedMonth.year}`;
-      setStatus(toErrorStatus(lastHepFailureRef.current ?? describeNoDataForMonth(monthLabel)));
-    }
-    loadSelectedMonth();
-    return () => { cancelled = true; };
-  }, [selectedMonth]);
-
-  /* Months cached before they were complete (or by older processing) feed the
-     yearly view, ROI and degradation even when never opened again — so refresh
-     them once per visit, quietly, whenever a valid token allows it. */
-  useEffect(() => {
-    let cancelled = false;
-    async function refreshStaleMonths() {
-      if (getValidCachedHepToken() === "") return;
-      const currentMonthKey = toMonthPrefix(getCurrentMonthSelection());
-      const cachedKeys = await getAllCachedMonthKeys();
-      let refreshedCount = 0;
-      for (const cachedKey of cachedKeys) {
-        if (cancelled) return;
-        /* The month in progress is refreshed whenever it is opened */
-        if (cachedKey >= currentMonthKey) continue;
-        const cached = await getCachedMonth(cachedKey);
-        if (!cached || !isCachedMonthStale(cached)) continue;
-        const month: MonthSelection = { year: parseInt(cachedKey.slice(0, 4)), month: parseInt(cachedKey.slice(5, 7)) };
-        const fetched = await fetchMonthWithCachedToken(month);
-        if (fetched) refreshedCount++;
-      }
-      if (!cancelled && refreshedCount > 0) setCacheRevision((previous) => previous + 1);
-    }
-    refreshStaleMonths();
-    return () => { cancelled = true; };
-  }, []);
-
   /** Login to HEP and return a fresh token, or null on failure.
       The setup wizard passes its credentials directly — state set in the same
-      handler is not visible to this render's closure yet. */
-  async function loginHep(sessionCredentials: SessionCredentials = credentials): Promise<string | null> {
+      handler is not visible to this render's closure yet. A silent login (background
+      sync) keeps the failure reason but leaves the status line alone. */
+  async function loginHep(sessionCredentials: SessionCredentials = credentials, isSilent = false): Promise<string | null> {
     const hasHepCredentials = sessionCredentials.hepUsername && sessionCredentials.hepPassword;
     if (!hasHepCredentials) return null;
 
-    setStatus({ text: "HEP prijava...", cls: "" });
+    if (!isSilent) setStatus({ text: "HEP prijava...", cls: "" });
     try {
       const loginResponse = await fetch("/api/hep-login", {
         method: "POST",
@@ -600,11 +565,19 @@ export default function Home() {
         lastHepFailureRef.current = null;
         return loginResult.token;
       }
-      setHepFailure(describeError("hep-login", `HEP prijava: ${loginResult.error || "neuspjeh"}`, { status: loginResponse.status }));
+      reportHepLoginFailure(describeError("hep-login", `HEP prijava: ${loginResult.error || "neuspjeh"}`, { status: loginResponse.status }), isSilent);
     } catch (error) {
-      setHepFailure(describeError("hep-login", error));
+      reportHepLoginFailure(describeError("hep-login", error), isSilent);
     }
     return null;
+  }
+
+  function reportHepLoginFailure(failure: FriendlyError, isSilent: boolean) {
+    if (isSilent) {
+      lastHepFailureRef.current = failure;
+      return;
+    }
+    setHepFailure(failure);
   }
 
   /** Show why HEP failed and keep it, so a later fallback cannot bury the cause */
@@ -614,12 +587,12 @@ export default function Home() {
   }
 
   /** Login to FusionSolar and return a fresh cookie, or null on failure */
-  async function loginFusionSolar(sessionCredentials: SessionCredentials = credentials): Promise<string | null> {
+  async function loginFusionSolar(sessionCredentials: SessionCredentials = credentials, isSilent = false): Promise<string | null> {
     const latestConfig = getConfigSnapshot();
     const hasAutoLoginCredentials = sessionCredentials.fusionSolarUsername && sessionCredentials.fusionSolarPassword;
     if (!hasAutoLoginCredentials || !latestConfig.fusionSolarStation) return null;
 
-    setStatus({ text: "FusionSolar prijava...", cls: "" });
+    if (!isSilent) setStatus({ text: "FusionSolar prijava...", cls: "" });
     try {
       const loginResponse = await fetch("/api/fs-login", {
         method: "POST",
@@ -646,13 +619,286 @@ export default function Home() {
     return null;
   }
 
+  /* True when a fetch can happen without asking the user for anything: a live
+     cached token, a hand-pasted token, or session credentials not yet rejected. */
+  function hasBackgroundTokenSource(): boolean {
+    if (getValidCachedHepToken() !== "") return true;
+    if (getManualOnlyHepToken() !== "") return true;
+    const hasHepCredentials = credentials.hepUsername !== "" && credentials.hepPassword !== "";
+    const silentAttempt = silentHepLoginRef.current;
+    const wasRejected = silentAttempt !== null
+      && silentAttempt.hasFailed
+      && silentAttempt.credentialsKey === buildHepCredentialsKey();
+    return hasHepCredentials && !wasRejected;
+  }
+
+  /* A token pasted into Settings by someone who never logs in. Once a login has
+     cached a token, config.token is only a copy of it — so an expired cached token
+     means the copy is dead too and is not worth a request. */
+  function getManualOnlyHepToken(): string {
+    const hasNeverLoggedIn = loadCachedTokens().hepToken === "";
+    return hasNeverLoggedIn ? getConfigSnapshot().token : "";
+  }
+
+  function buildHepCredentialsKey(): string {
+    return `${credentials.hepUsername}\n${credentials.hepPassword}`;
+  }
+
+  /**
+   * Tokens for automatic fetches. Unlike resolveTokens this never writes to the
+   * status line: cached token first, then one silent login with the session
+   * credentials, and null when neither exists.
+   */
+  async function resolveBackgroundTokens(): Promise<ActiveTokens | null> {
+    const cachedTokens = loadCachedTokens();
+
+    let hepToken = getValidCachedHepToken() || getManualOnlyHepToken();
+    const hasHepCredentials = credentials.hepUsername !== "" && credentials.hepPassword !== "";
+    if (!hepToken && hasHepCredentials) {
+      const freshToken = await loginSilentlyOnce(silentHepLoginRef, buildHepCredentialsKey(), () => loginHep(credentials, true));
+      hepToken = freshToken ?? "";
+    }
+    if (!hepToken) return null;
+
+    let fsCookie = cachedTokens.fsCookieExpiry > Date.now() ? cachedTokens.fsCookie : "";
+    const hasFusionSolarCredentials = credentials.fusionSolarUsername !== "" && credentials.fusionSolarPassword !== "";
+    if (!fsCookie && hasFusionSolarCredentials) {
+      const fusionSolarCredentialsKey = `${credentials.fusionSolarUsername}\n${credentials.fusionSolarPassword}`;
+      const freshCookie = await loginSilentlyOnce(silentFusionSolarLoginRef, fusionSolarCredentialsKey, () => loginFusionSolar(credentials, true));
+      fsCookie = freshCookie ?? "";
+    }
+    if (!fsCookie) fsCookie = getConfigSnapshot().fusionSolarCookie;
+
+    /* Store active tokens for reuse by yearly batch loading */
+    activeHepTokenRef.current = hepToken;
+    activeFsCookieRef.current = fsCookie;
+    return { hepToken, fsCookie };
+  }
+
+  /* Whether a month deserves an automatic fetch right now. The month in progress
+     grows all day, so it goes by age; every other month is fetched at most once
+     per visit, when it is missing or was cached before it was complete. */
+  function shouldSyncMonth(monthKey: string, cached: CachedMonthData | null): boolean {
+    const currentMonthKey = toMonthPrefix(getCurrentMonthSelection());
+    /* "YYYY-MM" keys compare chronologically; HEP has nothing for future months */
+    if (monthKey > currentMonthKey) return false;
+    if (cached && monthKey === currentMonthKey) {
+      return Date.now() - new Date(cached.cachedAt).getTime() > CURRENT_MONTH_MAX_AGE_MS;
+    }
+    if (checkedMonthKeysRef.current.has(monthKey)) return false;
+    return cached === null || isCachedMonthStale(cached);
+  }
+
+  async function syncMonth(month: MonthSelection): Promise<MonthSyncResult> {
+    const tokens = await resolveBackgroundTokens();
+    if (!tokens) {
+      /* Only a login that was actually tried has a reason worth showing */
+      const wasLoginTried = silentHepLoginRef.current !== null && silentHepLoginRef.current.hasFailed;
+      return { outcome: "signed-out", failure: wasLoginTried ? lastHepFailureRef.current : null };
+    }
+
+    /* The store, not this render's config: a sync started renders ago must still
+       use the meter and station saved since */
+    const fetched = await fetchAndProcessMonth(month, tokens.hepToken, tokens.fsCookie, getConfigSnapshot());
+    const monthKey = toMonthPrefix(month);
+    if (fetched) {
+      checkedMonthKeysRef.current.add(monthKey);
+      /* The cache changed even if the user has moved to another month meanwhile */
+      setCacheRevision((previous) => previous + 1);
+      return { outcome: "fetched", data: fetched };
+    }
+    const failure = lastHepFailureRef.current;
+    /* A failed month stays unchecked so opening it again can retry */
+    if (failure) return { outcome: "failed", failure };
+    checkedMonthKeysRef.current.add(monthKey);
+    return { outcome: "no-data" };
+  }
+
+  /** Fetch a month automatically, joining the request if that month is already in flight */
+  function syncMonthOnce(month: MonthSelection): Promise<MonthSyncResult> {
+    const monthKey = toMonthPrefix(month);
+    const inFlightSync = inFlightMonthSyncsRef.current.get(monthKey);
+    if (inFlightSync) return inFlightSync;
+    const monthSync = syncMonth(month).finally(() => {
+      inFlightMonthSyncsRef.current.delete(monthKey);
+    });
+    inFlightMonthSyncsRef.current.set(monthKey, monthSync);
+    return monthSync;
+  }
+
+  /* Put the outcome of an automatic fetch of the month on screen. Whatever was
+     already shown stays: with cached data a failure is only an amber note. */
+  function showSelectedMonthSyncResult(result: MonthSyncResult, month: MonthSelection, hadCachedData: boolean) {
+    if (result.outcome === "fetched") {
+      applyCachedData(result.data);
+      /* HEP data is enough for the dashboard; a FusionSolar problem is only a warning */
+      const fusionSolarWarning = result.data.hasFusionSolar ? null : lastFusionSolarFailureRef.current;
+      setStatus({ ...QUIET_STATUS, warning: fusionSolarWarning });
+      return;
+    }
+    if (result.outcome === "signed-out") {
+      setStatus({ ...describeSignInNeeded(), warning: result.failure });
+      return;
+    }
+    if (hadCachedData) {
+      const failure = result.outcome === "failed" ? result.failure : describeBackgroundSyncFailure();
+      setStatus({ ...QUIET_STATUS, warning: failure });
+      return;
+    }
+    const monthLabel = `${MONTH_NAMES[month.month]} ${month.year}`;
+    const failure = result.outcome === "failed" ? result.failure : describeNoDataForMonth(monthLabel);
+    setStatus(toErrorStatus(failure));
+  }
+
+  /* Show the selected month from cache straight away, then fetch it behind the
+     scenes when it is missing, incomplete or (for the month in progress) older
+     than half an hour. An effect event so the month effect sees the latest
+     credentials and config without re-running when they change. */
+  const loadSelectedMonth = useEffectEvent(async (month: MonthSelection, isCancelled: () => boolean) => {
+    const monthKey = toMonthPrefix(month);
+    selectedMonthKeyRef.current = monthKey;
+    const cached = await getCachedMonth(monthKey);
+    if (isCancelled()) return;
+
+    if (cached) {
+      applyCachedData(cached);
+    } else {
+      /* No cache for this month — clear stale data from previous month */
+      setDataset(EMPTY_DATASET);
+    }
+
+    const isFutureMonth = monthKey > toMonthPrefix(getCurrentMonthSelection());
+    if (isFutureMonth) {
+      setAutoFetchMonthKey(null);
+      setStatus(cached ? QUIET_STATUS : { text: "Budući mjesec — podataka još nema", cls: "" });
+      return;
+    }
+    if (!hasBackgroundTokenSource()) {
+      /* Cached data stays visible; the status line only invites the user to sign in */
+      setAutoFetchMonthKey(null);
+      setStatus(describeSignInNeeded());
+      return;
+    }
+    if (!shouldSyncMonth(monthKey, cached)) {
+      setAutoFetchMonthKey(null);
+      /* Not cached and not worth a fetch means HEP already answered "nothing" this visit */
+      const monthLabel = `${MONTH_NAMES[month.month]} ${month.year}`;
+      setStatus(cached ? QUIET_STATUS : toErrorStatus(describeNoDataForMonth(monthLabel)));
+      return;
+    }
+
+    setAutoFetchMonthKey(monthKey);
+    setStatus(QUIET_STATUS);
+    const result = await syncMonthOnce(month);
+    if (isCancelled()) return;
+    setAutoFetchMonthKey(null);
+    showSelectedMonthSyncResult(result, month, cached !== null);
+  });
+
+  /* Session credentials are typed in Settings, so leaving Settings is the moment a
+     signed-out app may have become able to fetch — re-run both loaders then,
+     instead of making the user press refresh. */
+  const isSettingsOpen = activeView.id === "settings";
+
+  useEffect(() => {
+    let cancelled = false;
+    loadSelectedMonth(selectedMonth, () => cancelled);
+    return () => { cancelled = true; };
+  }, [selectedMonth, isSettingsOpen]);
+
+  /* Keep the last year cached without any button: fetch the months that are
+     missing, plus months cached before they were complete (or by older processing)
+     — they feed the yearly view, ROI and degradation even when never opened.
+     One month at a time, newest first, so HEP never sees a burst of requests. */
+  const runBackgroundSync = useEffectEvent(async (isCancelled: () => boolean) => {
+    if (!hasBackgroundTokenSource()) return;
+    const currentMonthIndex = toMonthIndex(getCurrentMonthSelection());
+    const currentMonthKey = toMonthPrefix(fromMonthIndex(currentMonthIndex));
+    const cachedKeys = await getAllCachedMonthKeys();
+    if (isCancelled()) return;
+
+    const recentMonthKeys = Array.from({ length: BACKGROUND_SYNC_MONTH_COUNT }, (_, monthsBack) =>
+      toMonthPrefix(fromMonthIndex(currentMonthIndex - monthsBack)));
+    const olderCachedKeys = cachedKeys.filter((cachedKey) => !recentMonthKeys.includes(cachedKey)).sort().reverse();
+
+    const pendingMonthKeys: string[] = [];
+    const missingMonthKeys = new Set<string>();
+    for (const candidateKey of [...recentMonthKeys, ...olderCachedKeys]) {
+      const cached = cachedKeys.includes(candidateKey) ? await getCachedMonth(candidateKey) : null;
+      if (isCancelled()) return;
+      if (!shouldSyncMonth(candidateKey, cached)) continue;
+      pendingMonthKeys.push(candidateKey);
+      if (!cached) missingMonthKeys.add(candidateKey);
+    }
+
+    /* Set once HEP has nothing for a past month: everything older predates the
+       meter or the plant, so asking for it would only waste requests */
+    let hasReachedStartOfHistory = false;
+    for (let pendingIndex = 0; pendingIndex < pendingMonthKeys.length; pendingIndex++) {
+      const pendingKey = pendingMonthKeys[pendingIndex];
+      if (hasReachedStartOfHistory && missingMonthKeys.has(pendingKey)) {
+        checkedMonthKeysRef.current.add(pendingKey);
+        continue;
+      }
+      setBackgroundSyncProgress({
+        completedMonths: pendingIndex,
+        totalMonths: pendingMonthKeys.length,
+        pendingMonthKeys: pendingMonthKeys.slice(pendingIndex),
+      });
+
+      const pendingMonth = parseMonthKey(pendingKey);
+      const result = await syncMonthOnce(pendingMonth);
+      /* The effect cleanup already cleared the progress */
+      if (isCancelled()) return;
+
+      const isMonthOnScreen = selectedMonthKeyRef.current === pendingKey;
+      if (result.outcome === "fetched" && isMonthOnScreen) {
+        showSelectedMonthSyncResult(result, pendingMonth, true);
+      }
+      /* The month in progress can be legitimately empty on its first days */
+      if (result.outcome === "no-data" && pendingKey !== currentMonthKey) {
+        hasReachedStartOfHistory = true;
+      }
+      if (result.outcome === "failed" || result.outcome === "signed-out") {
+        /* Whatever is on screen stays; the failure is only a quiet note. The
+           remaining months wait for the next visit instead of failing one by one. */
+        const failure = result.failure;
+        if (failure) setStatus((previous) => ({ ...previous, warning: failure }));
+        break;
+      }
+    }
+    setBackgroundSyncProgress(null);
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    runBackgroundSync(() => cancelled);
+    return () => {
+      cancelled = true;
+      setBackgroundSyncProgress(null);
+    };
+  }, [syncRequestCount, isSettingsOpen]);
+
+  /* Coming back to the tab after a while should show current numbers without a
+     click. Only with a live token — a login is never started just because the
+     tab got focus. The sync itself skips a current month younger than 30 minutes. */
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (document.visibilityState !== "visible") return;
+      if (getValidCachedHepToken() === "") return;
+      setSyncRequestCount((previous) => previous + 1);
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
+
   /**
    * Resolve active tokens using this priority:
    * 1. Cached tokens from localStorage (if not expired)
    * 2. Fresh login using session credentials
    * 3. Manual tokens from config (fallback)
    */
-  async function resolveTokens(): Promise<{ hepToken: string; fsCookie: string } | null> {
+  async function resolveTokens(): Promise<ActiveTokens | null> {
     const cached = loadCachedTokens();
     const now = Date.now();
 
@@ -678,8 +924,10 @@ export default function Home() {
     }
 
     if (!hepToken) {
-      /* A rejected login explains more than the generic "enter credentials" */
-      setStatus(toErrorStatus(lastHepFailureRef.current ?? describeMissingHepCredentials()));
+      /* A rejected login is an error; having nothing to log in with is only an
+         invitation to sign in — whatever is cached stays on screen either way */
+      const loginFailure = lastHepFailureRef.current;
+      setStatus(loginFailure ? toErrorStatus(loginFailure) : describeSignInNeeded());
       return null;
     }
 
@@ -711,9 +959,10 @@ export default function Home() {
     return { hepToken, fsCookie };
   }
 
+  /** Manual refresh of the month on screen — the only fetch that ignores the
+      once-per-visit rule, because the user asked for it */
   async function handleAnalyze() {
     setIsLoading(true);
-    setIsCached(false);
     /* Stale reasons from an earlier run must not leak into this one */
     lastHepFailureRef.current = null;
     lastFusionSolarFailureRef.current = null;
@@ -724,7 +973,7 @@ export default function Home() {
       return;
     }
 
-    setStatus({ text: "Dohvaćanje podataka...", cls: "" });
+    setStatus(QUIET_STATUS);
 
     let cached = await fetchAndProcessMonth(selectedMonth, tokens.hepToken, tokens.fsCookie, config);
 
@@ -735,7 +984,7 @@ export default function Home() {
       if (freshHepToken) {
         tokens.hepToken = freshHepToken;
         activeHepTokenRef.current = freshHepToken;
-        setStatus({ text: "Token obnovljen, ponovni pokušaj...", cls: "" });
+        setStatus(QUIET_STATUS);
         cached = await fetchAndProcessMonth(selectedMonth, tokens.hepToken, tokens.fsCookie, config);
       }
     }
@@ -751,13 +1000,15 @@ export default function Home() {
     }
 
     applyCachedData(cached);
-    setIsCached(false);
+    checkedMonthKeysRef.current.add(cached.monthKey);
     setCacheRevision((prev) => prev + 1);
+    /* The tokens are known to work now, so months the background sync could not
+       reach earlier (signed out, expired token) can be picked up */
+    setSyncRequestCount((previous) => previous + 1);
 
-    const finalStatus = `HEP ✓ ${cached.hasFusionSolar ? "FusionSolar ✓" : "FS —"}`;
     /* HEP data is enough for the dashboard; a FusionSolar problem is only a warning */
     const fusionSolarWarning = cached.hasFusionSolar ? null : lastFusionSolarFailureRef.current;
-    setStatus({ text: finalStatus, cls: "ok", warning: fusionSolarWarning });
+    setStatus({ ...QUIET_STATUS, warning: fusionSolarWarning });
     setIsLoading(false);
   }
 
@@ -852,6 +1103,8 @@ export default function Home() {
       /* The store, not this render's config: it was saved a few lines above */
       const fetched = await fetchAndProcessMonth(month, hepToken, fsCookie, getConfigSnapshot());
       if (fetched) loadedMonthCount++;
+      /* Setup just asked HEP for this month — the background sync must not ask again */
+      checkedMonthKeysRef.current.add(toMonthPrefix(month));
     }
 
     setSetupLoadProgress(null);
@@ -861,7 +1114,6 @@ export default function Home() {
     const selectedMonthData = await getCachedMonth(toMonthPrefix(selectedMonth));
     if (selectedMonthData) {
       applyCachedData(selectedMonthData);
-      setIsCached(false);
     }
     setStatus({ text: `Učitano ${loadedMonthCount}/${SETUP_HISTORY_MONTH_COUNT} mjeseci`, cls: "ok" });
     return null;
@@ -906,10 +1158,18 @@ export default function Home() {
   const sectionHeading = "font-mono text-xs font-semibold uppercase tracking-widest text-text-dim mb-4";
   const noteText = "font-mono text-xs text-text-dim leading-normal mt-3";
 
-  const analyzeButtonLabel = isCached ? "OSVJEŽI" : "ANALIZIRAJ";
-  const isAutoFetchingSelectedMonth = autoFetchMonthKey === monthKey;
-  const isBusy = isLoading || isAutoFetchingSelectedMonth;
-  const dataFreshnessLabel = dataset.fetchedAt ? formatDataFreshness(dataset.fetchedAt) : "";
+  const syncingMonthKeys = backgroundSyncProgress ? backgroundSyncProgress.pendingMonthKeys : [];
+  /* The first pending key is the month the background sync is fetching right now */
+  const isBackgroundSyncingSelectedMonth = syncingMonthKeys[0] === monthKey;
+  const isBusy = isLoading || autoFetchMonthKey === monthKey || isBackgroundSyncingSelectedMonth;
+  const syncLabel = (() => {
+    /* A count only helps when several months are queued */
+    if (backgroundSyncProgress && backgroundSyncProgress.totalMonths > 1) {
+      return `sinkronizacija ${backgroundSyncProgress.completedMonths + 1}/${backgroundSyncProgress.totalMonths}`;
+    }
+    if (isBusy || backgroundSyncProgress) return "sinkronizacija…";
+    return "";
+  })();
 
   /* New users (no saved token, no session login, nothing cached for this month)
      get a guided setup instead of an empty dashboard */
@@ -958,11 +1218,11 @@ export default function Home() {
       </div>
     </div>
   ) : null;
-  /* The analyse button moved to the month bar, so an empty month needs its own hint */
+  /* Data arrives by itself, so an empty month explains that instead of pointing at a button */
   const emptyDashboardContent = (
     <div className={sectionBox}>
       <h3 className={sectionHeading}>Nadzorna ploča</h3>
-      <p className={noteText}>Za ovaj mjesec još nema podataka. Kliknite Analiziraj iznad.</p>
+      <p className={noteText}>Za ovaj mjesec još nema podataka. Dohvaćaju se automatski čim ste prijavljeni.</p>
     </div>
   );
   const dashboardContent = setupWizard ?? monthDashboardContent ?? emptyDashboardContent;
@@ -1070,7 +1330,7 @@ export default function Home() {
 
   /* Only month-based views get the picker; on yearly/comparison/AI/settings it would
      suggest a filter that does nothing. Sticky from sm up so the month and the
-     analyse button stay in reach while scrolling long panels; on phones it would
+     data freshness stay in reach while scrolling long panels; on phones it would
      cover too much of the screen. */
   /* During first-run setup there is nothing to analyse yet, so the picker would only distract */
   const isMonthBarVisible = activeView.dependsOnMonth && !isSetupWizardVisible;
@@ -1078,20 +1338,19 @@ export default function Home() {
     <div className="flex gap-x-5 gap-y-3 items-center flex-wrap py-2 z-20 bg-background/95 sm:sticky sm:top-0">
       <MonthNav monthList={monthList} selectedMonth={selectedMonth} onPickMonth={handlePickMonth} onShiftMonth={handleShiftMonth} />
       <div className="flex gap-5 items-center flex-wrap">
-        <button
-          className="bg-amber text-background border-none rounded-sm px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] hover:-translate-y-px active:translate-y-0 disabled:opacity-35 disabled:cursor-wait disabled:translate-y-0"
-          onClick={handleAnalyze}
-          disabled={isBusy}
-        >
-          {analyzeButtonLabel}
-        </button>
+        {/* No big call-to-action: data syncs by itself, refresh is a quiet extra */}
+        <SyncIndicator
+          fetchedAt={dataset.fetchedAt}
+          syncLabel={syncLabel}
+          isRefreshDisabled={isBusy}
+          onRefresh={handleAnalyze}
+        />
         <StatusLine
           status={status}
           isLoading={isBusy}
           onOpenSettings={handleOpenSettings}
           onRetry={handleAnalyze}
         />
-        <span className="font-mono text-xs text-text-dim">{dataFreshnessLabel}</span>
       </div>
     </div>
   ) : null;
@@ -1110,7 +1369,7 @@ export default function Home() {
         <div className={activeView.id === "dash" ? "block" : "hidden"}>{dashboardContent}</div>
 
         <div className={activeView.id === "yearly" ? "block" : "hidden"}>
-          <YearlyOverview config={config} onLoadMonth={handleLoadMonthForYearly} onOpenMonth={handleOpenMonthFromYearly} cacheRevision={cacheRevision} />
+          <YearlyOverview config={config} onLoadMonth={handleLoadMonthForYearly} onOpenMonth={handleOpenMonthFromYearly} cacheRevision={cacheRevision} syncingMonthKeys={syncingMonthKeys} />
         </div>
 
         <div className={activeView.id === "energy" ? "block" : "hidden"}>{energyContent}</div>
