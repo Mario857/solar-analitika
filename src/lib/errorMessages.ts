@@ -222,6 +222,23 @@ export function describeMissingHepCredentials(): FriendlyError {
 }
 
 /**
+ * No valid token and no session credentials: cached data stays on screen, so this
+ * is an invitation rather than an error — the status line shows it in a neutral colour.
+ */
+export function describeSignInNeeded(): StatusMessage {
+  return { text: "Prijavite se za nove podatke", cls: "", action: "open-settings" };
+}
+
+/** A background refresh failed without a recorded cause while older data is still shown */
+export function describeBackgroundSyncFailure(): FriendlyError {
+  return {
+    message: "Osvježavanje nije uspjelo — prikazani su ranije spremljeni podaci.",
+    action: "retry",
+    detail: "",
+  };
+}
+
+/**
  * Text for YearlyOverview, which only learns "auth-error" from its loader —
  * the full cause is already shown on the Dashboard status line.
  */

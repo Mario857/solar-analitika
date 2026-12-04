@@ -16,6 +16,8 @@ interface YearlyOverviewProps {
   onOpenMonth: (month: MonthSelection) => void;
   /** Incremented whenever new data is cached, so the component re-fetches summaries */
   cacheRevision: number;
+  /** Months the background sync is about to fetch — shown as loading instead of empty */
+  syncingMonthKeys: string[];
 }
 
 const MONTHS_IN_YEAR = 12;
@@ -28,7 +30,7 @@ function isFutureMonth(year: number, monthOneIndexed: number): boolean {
   return year > currentYear || (year === currentYear && monthOneIndexed > currentMonth);
 }
 
-export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cacheRevision }: YearlyOverviewProps) {
+export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cacheRevision, syncingMonthKeys }: YearlyOverviewProps) {
   const [selectedYear, setSelectedYear] = useState(() => new Date().getFullYear());
   const [summaries, setSummaries] = useState<(MonthSummary | null)[]>(Array(MONTHS_IN_YEAR).fill(null));
   const [cachedKeys, setCachedKeys] = useState<Set<string>>(new Set());
@@ -255,6 +257,27 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
     ],
   };
 
+  /* Background sync loads missing months by itself, so "Učitaj sve" is only a
+     fallback (older years, or after a failed sync) and looks like one. While the
+     sync is filling this year the button waits — both would fetch the same months. */
+  const isBackgroundSyncingYear = syncingMonthKeys.some((syncingKey) => syncingKey.startsWith(`${selectedYear}-`));
+  const loadAllLabel = isLoadingAll ? loadingProgress : "Učitaj sve";
+  const loadAllButton = cachedLoadableCount < loadableCount && !isBackgroundSyncingYear
+    ? (
+      <button
+        type="button"
+        className="bg-transparent text-text-dim border border-border rounded-sm px-3 py-1 font-mono text-xs cursor-pointer transition-colors duration-150 whitespace-nowrap hover:text-amber hover:border-amber disabled:opacity-35 disabled:cursor-wait"
+        onClick={handleLoadAll}
+        disabled={isLoadingAll}
+      >
+        {loadAllLabel}
+      </button>
+    )
+    : null;
+  const backgroundSyncNote = isBackgroundSyncingYear
+    ? <span className="font-mono text-xs text-text-dim animate-pulse" role="status">sinkronizacija…</span>
+    : null;
+
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonthNumber = now.getMonth() + 1;
@@ -272,10 +295,14 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
         const isFuture = isFutureMonth(selectedYear, monthNumber);
         const isCurrentMonth = selectedYear === currentYear && monthNumber === currentMonthNumber;
         const isRefreshing = refreshingMonth === monthNumber;
+        /* Missing months fill in by themselves while the background sync runs */
+        const isSyncing = !hasCached && syncingMonthKeys.includes(monthKey);
 
         let cellStyle = "bg-surface-2 border-border text-text-dim";
         if (hasCached) {
           cellStyle = "bg-green/10 border-green/30 text-green";
+        } else if (isSyncing) {
+          cellStyle = "bg-surface-2 border-amber/30 text-text-dim animate-pulse";
         } else if (isFuture) {
           cellStyle = "bg-surface-1 border-border/50 text-text-dim/40";
         }
@@ -283,15 +310,19 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
         /* Current month gets a highlight ring */
         const currentRing = isCurrentMonth ? " ring-1 ring-amber/50" : "";
         const openCursorClass = isFuture ? "cursor-default" : "cursor-pointer hover:border-amber hover:text-amber";
-        const openTitle = isFuture ? "Budući mjesec" : `Otvori ${monthLabel}`;
+        const openTitle = (() => {
+          if (isFuture) return "Budući mjesec";
+          if (isSyncing) return `${monthLabel} — sinkronizacija…`;
+          return `Otvori ${monthLabel}`;
+        })();
         const canRefresh = hasCached && !isFuture && !isLoadingAll && !isRefreshing;
 
-        /* Only cached months can be refreshed; others get loaded by "Učitaj sve" or on open */
+        /* Only cached months can be refreshed; others are fetched by the background sync or on open */
         const refreshButton = hasCached
           ? (
             <button
               type="button"
-              className="absolute top-0 right-0 w-5 h-5 flex items-center justify-center rounded-sm bg-transparent border-none text-[0.7rem] leading-none text-text-dim cursor-pointer hover:text-amber disabled:cursor-wait disabled:opacity-40"
+              className="absolute top-0 right-0 w-5 h-5 flex items-center justify-center rounded-sm bg-transparent border-none text-xs leading-none text-text-dim cursor-pointer hover:text-amber disabled:cursor-wait disabled:opacity-40"
               onClick={() => handleRefreshMonth(monthNumber)}
               disabled={!canRefresh}
               aria-label={`Osvježi ${monthLabel}`}
@@ -301,13 +332,14 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
             </button>
           )
           : null;
-        const cellLabel = isRefreshing ? "..." : MONTH_NAMES[monthNumber];
+        const cellLabel = isRefreshing ? "…" : MONTH_NAMES[monthNumber];
 
         return (
           <div key={monthKey} className="relative">
             <button
               type="button"
-              className={`w-full text-center py-2 rounded-sm border font-mono text-[0.6rem] uppercase tracking-wide transition-all duration-150 ${cellStyle}${currentRing} ${openCursorClass}`}
+              aria-busy={isSyncing}
+              className={`w-full text-center py-2 rounded-sm border font-mono text-xs uppercase tracking-wide transition-all duration-150 ${cellStyle}${currentRing} ${openCursorClass}`}
               onClick={() => onOpenMonth({ month: monthNumber, year: selectedYear })}
               disabled={isFuture}
               title={openTitle}
@@ -351,15 +383,8 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
           <span className="font-mono text-xs text-text-dim">
             {cachedCount}/{MONTHS_IN_YEAR} mjeseci učitano
           </span>
-          {cachedLoadableCount < loadableCount && (
-            <button
-              className="bg-amber text-background border-none rounded-sm px-4 py-1.5 font-body text-xs font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] hover:-translate-y-px active:translate-y-0 disabled:opacity-35 disabled:cursor-wait"
-              onClick={handleLoadAll}
-              disabled={isLoadingAll}
-            >
-              {isLoadingAll ? loadingProgress : "UČITAJ SVE"}
-            </button>
-          )}
+          {backgroundSyncNote}
+          {loadAllButton}
         </div>
 
         {errorMessage && (
@@ -379,25 +404,25 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
       {cachedCount > 0 && (
         <div className="grid grid-cols-2 gap-3 mb-4 sm:grid-cols-4 sm:gap-4 sm:mb-6">
           <div className="metric-card accent-orange bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Proizvodnja</div>
+            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Proizvodnja</div>
             <div className="font-mono text-lg font-bold text-orange">
               {yearlyTotals.production.toFixed(0)} <span className="text-xs font-normal text-text-dim">kWh</span>
             </div>
           </div>
           <div className="metric-card accent-blue bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Iz mreže</div>
+            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Iz mreže</div>
             <div className="font-mono text-lg font-bold text-blue">
               {yearlyTotals.consumed.toFixed(0)} <span className="text-xs font-normal text-text-dim">kWh</span>
             </div>
           </div>
           <div className="metric-card accent-green bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Ukupna ušteda</div>
+            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Ukupna ušteda</div>
             <div className="font-mono text-lg font-bold text-green">
               {yearlyTotals.savings.toFixed(0)} <span className="text-xs font-normal text-text-dim">€</span>
             </div>
           </div>
           <div className="metric-card accent-cyan bg-surface-1 border border-border rounded-default p-3 sm:p-4">
-            <div className="font-mono text-[0.6rem] uppercase tracking-wide text-text-dim mb-1">Samodostatnost</div>
+            <div className="font-mono text-xs uppercase tracking-wide text-text-dim mb-1">Samodostatnost</div>
             <div className="font-mono text-lg font-bold text-cyan">
               {yearlySelfSufficiency.toFixed(0)} <span className="text-xs font-normal text-text-dim">%</span>
             </div>
@@ -451,7 +476,7 @@ export default function YearlyOverview({ config, onLoadMonth, onOpenMonth, cache
       {cachedCount === 0 && (
         <div className={sectionBox}>
           <p className={noteText}>
-            Nema podataka za {selectedYear}. Kliknite &quot;Učitaj sve&quot; iznad ili otvorite mjesec i kliknite Analiziraj.
+            Nema podataka za {selectedYear}. Podaci se dohvaćaju automatski nakon prijave; stariju godinu učitajte s &quot;Učitaj sve&quot; iznad.
           </p>
         </div>
       )}

@@ -62,7 +62,8 @@ interface StatusWarningProps {
   onRetry: () => void;
 }
 
-/** Secondary FusionSolar problem: the HEP data still loaded, so this is amber, not red */
+/** Secondary problem (FusionSolar down, a failed background refresh): data is still
+    on screen, so this is amber, not red */
 function StatusWarning({ warning, isLoading, onOpenSettings, onRetry }: StatusWarningProps) {
   if (!warning) return null;
   return (
@@ -76,16 +77,22 @@ function StatusWarning({ warning, isLoading, onOpenSettings, onRetry }: StatusWa
 
 export default function StatusLine({ status, isLoading, onOpenSettings, onRetry }: StatusLineProps) {
   const statusColorClass = STATUS_COLOR_MAP[status.cls] || "text-text-dim";
-  const loadingClass = isLoading ? "loading" : "";
 
-  return (
-    <div className="flex flex-col gap-1 min-w-0" role="status" aria-live="polite">
-      <div className={`flex items-center gap-2 flex-wrap font-mono text-xs min-h-5 ${statusColorClass} ${loadingClass}`}>
-        <div className="spinner" />
+  /* Data syncs by itself and the month bar shows its own freshness and spinner, so
+     this line stays empty until there is something the user should know or do. */
+  const statusRow = status.text
+    ? (
+      <div className={`flex items-center gap-2 flex-wrap font-mono text-xs min-h-5 ${statusColorClass}`}>
         <span>{status.text}</span>
         <StatusActionButton action={status.action} isLoading={isLoading} onOpenSettings={onOpenSettings} onRetry={onRetry} />
         <TechnicalDetail detail={status.detail} />
       </div>
+    )
+    : null;
+
+  return (
+    <div className="flex flex-col gap-1 min-w-0" role="status" aria-live="polite">
+      {statusRow}
       <StatusWarning warning={status.warning} isLoading={isLoading} onOpenSettings={onOpenSettings} onRetry={onRetry} />
     </div>
   );
