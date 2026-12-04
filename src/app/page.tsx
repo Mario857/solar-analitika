@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   Config,
   SessionCredentials,
@@ -39,8 +39,14 @@ import {
   toMonthPrefix,
 } from "@/lib/calculations";
 import { getCachedMonth, setCachedMonth, getAllCachedMonthKeys } from "@/lib/cache";
+import {
+  ViewId,
+  parseNavigationSearch, buildNavigationSearch, writeNavigationToUrl,
+  subscribeToUrl, getUrlSearchSnapshot, getServerUrlSearchSnapshot,
+  toMonthIndex, fromMonthIndex,
+} from "@/lib/navigation";
 import Header from "@/components/Header";
-import TabNav from "@/components/TabNav";
+import TabNav, { TAB_PANEL_ID } from "@/components/TabNav";
 import MonthNav from "@/components/MonthNav";
 import Cards from "@/components/Cards";
 import MainChart from "@/components/MainChart";
@@ -64,9 +70,8 @@ import DegradationPanel from "@/components/DegradationPanel";
 import MonthComparison from "@/components/MonthComparison";
 import AiChat from "@/components/AiChat";
 
-type TabId = "dash" | "yearly" | "energy" | "hourly" | "optimize" | "battery" | "compare" | "roi" | "bill" | "table" | "ai" | "settings";
-
-const INITIAL_MONTH_COUNT = 6;
+/** How many months the month picker shows at once */
+const MONTH_WINDOW_SIZE = 6;
 
 const STATUS_COLOR_MAP: Record<string, string> = {
   err: "text-red",
@@ -106,14 +111,16 @@ function toLocalDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-function buildInitialMonthList(): MonthSelection[] {
+function getCurrentMonthIndex(): number {
   const now = new Date();
-  const months: MonthSelection[] = [];
-  for (let i = INITIAL_MONTH_COUNT - 1; i >= 0; i--) {
-    const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    months.push({ month: date.getMonth() + 1, year: date.getFullYear() });
-  }
-  return months;
+  return toMonthIndex({ month: now.getMonth() + 1, year: now.getFullYear() });
+}
+
+/** Keep the visible month window still unless the selected month falls outside it */
+function fitWindowEndToMonth(windowEndIndex: number, selectedIndex: number): number {
+  if (selectedIndex > windowEndIndex) return selectedIndex;
+  if (selectedIndex <= windowEndIndex - MONTH_WINDOW_SIZE) return selectedIndex + MONTH_WINDOW_SIZE - 1;
+  return windowEndIndex;
 }
 
 export default function Home() {
@@ -127,12 +134,27 @@ export default function Home() {
     fusionSolarUsername: "",
     fusionSolarPassword: "",
   });
-  const [activeTab, setActiveTab] = useState<TabId>("dash");
-  const [selectedMonth, setSelectedMonth] = useState<MonthSelection>(() => {
-    const now = new Date();
-    return { month: now.getMonth() + 1, year: now.getFullYear() };
-  });
-  const [monthList, setMonthList] = useState<MonthSelection[]>(buildInitialMonthList);
+
+  /* Tab and month live in the URL (?tab=novac&month=2026-11) so back, refresh and
+     shared links restore the same screen. The server snapshot is empty, so the
+     hydration render uses defaults and the real URL is applied right after. */
+  const urlSearch = useSyncExternalStore(subscribeToUrl, getUrlSearchSnapshot, getServerUrlSearchSnapshot);
+  const navigation = useMemo(() => parseNavigationSearch(urlSearch), [urlSearch]);
+  const activeView = navigation.view;
+  const [currentMonthIndex] = useState(getCurrentMonthIndex);
+  const selectedMonthIndex = navigation.month ? toMonthIndex(navigation.month) : currentMonthIndex;
+  /* Memoised on the index so effects keyed on selectedMonth only re-run on a real month change */
+  const selectedMonth = useMemo(() => fromMonthIndex(selectedMonthIndex), [selectedMonthIndex]);
+
+  /* The picker shows a sliding window of months; it only moves when the selection
+     leaves it, so clicking a visible month never makes the row jump. */
+  const [monthWindowEndIndex, setMonthWindowEndIndex] = useState(getCurrentMonthIndex);
+  const visibleWindowEndIndex = fitWindowEndToMonth(monthWindowEndIndex, selectedMonthIndex);
+  const monthList = useMemo(
+    () => Array.from({ length: MONTH_WINDOW_SIZE }, (_, offset) =>
+      fromMonthIndex(visibleWindowEndIndex - MONTH_WINDOW_SIZE + 1 + offset)),
+    [visibleWindowEndIndex]
+  );
 
   const [isLoading, setIsLoading] = useState(false);
   const [status, setStatus] = useState({ text: "Unesite tokene u Postavkama", cls: "" });
@@ -292,18 +314,33 @@ export default function Home() {
     resetConfig();
   }, []);
 
-  const handleShiftMonth = useCallback((direction: -1 | 1) => {
-    setMonthList((prev) => {
-      const edgeMonth = direction === -1 ? prev[0] : prev[prev.length - 1];
-      const shiftedDate = new Date(edgeMonth.year, edgeMonth.month - 1 + direction, 1);
-      const newMonth = { month: shiftedDate.getMonth() + 1, year: shiftedDate.getFullYear() };
-      const updatedList = direction === -1
-        ? [newMonth, ...prev.slice(0, -1)]
-        : [...prev.slice(1), newMonth];
-      setSelectedMonth(newMonth);
-      return updatedList;
-    });
-  }, []);
+  /** Tab changes push history (back returns to the previous tab); month steps replace it */
+  function navigateTo(viewId: ViewId, monthIndex: number, shouldPushHistory: boolean) {
+    setMonthWindowEndIndex(fitWindowEndToMonth(visibleWindowEndIndex, monthIndex));
+    writeNavigationToUrl(buildNavigationSearch(viewId, fromMonthIndex(monthIndex)), shouldPushHistory);
+  }
+
+  function handleSelectView(viewId: ViewId) {
+    navigateTo(viewId, selectedMonthIndex, true);
+  }
+
+  function handlePickMonth(month: MonthSelection) {
+    navigateTo(activeView.id, toMonthIndex(month), false);
+  }
+
+  function handleShiftMonth(direction: -1 | 1) {
+    navigateTo(activeView.id, selectedMonthIndex + direction, false);
+  }
+
+  function handleOpenSettings() {
+    navigateTo("settings", selectedMonthIndex, true);
+  }
+
+  /** Yearly overview month cell: show that month on the dashboard */
+  function handleOpenMonthFromYearly(month: MonthSelection) {
+    navigateTo("dash", toMonthIndex(month), true);
+    window.scrollTo({ top: 0 });
+  }
 
   async function fetchHEPData(token: string, meter: string, month: string, direction: string): Promise<HEPMeterRecord[]> {
     const targetUrl = `${HEP_API_BASE}/${meter}/krivulja/mjesec/${month}/smjer/${direction}`;
@@ -810,60 +847,70 @@ export default function Home() {
     </div>
   );
 
+  /* Only month-based views get the picker; on yearly/comparison/AI/settings it would
+     suggest a filter that does nothing. Sticky from sm up so the month and the
+     analyse button stay in reach while scrolling long panels; on phones it would
+     cover too much of the screen. */
+  const monthBar = activeView.dependsOnMonth ? (
+    <div className="flex gap-x-5 gap-y-3 items-center flex-wrap py-2 z-20 bg-background/95 sm:sticky sm:top-0">
+      <MonthNav monthList={monthList} selectedMonth={selectedMonth} onPickMonth={handlePickMonth} onShiftMonth={handleShiftMonth} />
+      <div className="flex gap-5 items-center flex-wrap">
+        <button
+          className="bg-amber text-background border-none rounded-sm px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] hover:-translate-y-px active:translate-y-0 disabled:opacity-35 disabled:cursor-wait disabled:translate-y-0"
+          onClick={handleAnalyze}
+          disabled={isLoading}
+        >
+          {analyzeButtonLabel}
+        </button>
+        <div className={`flex items-center gap-2 font-mono text-xs min-h-5 ${statusColorClass} ${isLoading ? "loading" : ""}`}>
+          <div className="spinner" />
+          <span>{status.text}</span>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="relative z-1 w-full max-w-[1100px] flex flex-col gap-4 px-4 pt-6 pb-16 sm:px-6 md:px-10 md:gap-6 md:pt-10 md:pb-20">
-      <Header meter={config.meter} />
+      <Header meter={config.meter} isSettingsOpen={activeView.id === "settings"} onOpenSettings={handleOpenSettings} />
       <Donate />
-      <TabNav activeTab={activeTab} onTabChange={setActiveTab} />
+      <TabNav activeView={activeView.id} onSelectView={handleSelectView} />
+      {monthBar}
 
-      <div className={activeTab === "settings" ? "block" : "hidden"}>
-        <Settings config={config} credentials={credentials} onSave={handleSaveConfig} onReset={handleResetConfig} onCredentialsChange={setCredentials} />
-      </div>
-
-      <div className={activeTab === "dash" ? "flex flex-col gap-6" : "hidden"}>
-        <MonthNav monthList={monthList} selectedMonth={selectedMonth} onPickMonth={setSelectedMonth} onShiftMonth={handleShiftMonth} />
-        <div className="flex gap-5 items-center flex-wrap">
-          <button
-            className="bg-amber text-background border-none rounded-sm px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] hover:-translate-y-px active:translate-y-0 disabled:opacity-35 disabled:cursor-wait disabled:translate-y-0"
-            onClick={handleAnalyze}
-            disabled={isLoading}
-          >
-            {analyzeButtonLabel}
-          </button>
-          <div className={`flex items-center gap-2 font-mono text-xs min-h-5 ${statusColorClass} ${isLoading ? "loading" : ""}`}>
-            <div className="spinner" />
-            <span>{status.text}</span>
-          </div>
+      <div id={TAB_PANEL_ID} role="tabpanel" aria-label={activeView.label}>
+        <div className={activeView.id === "settings" ? "block" : "hidden"}>
+          <Settings config={config} credentials={credentials} onSave={handleSaveConfig} onReset={handleResetConfig} onCredentialsChange={setCredentials} />
         </div>
-        {dashboardContent}
-      </div>
 
-      <div className={activeTab === "yearly" ? "block" : "hidden"}>
-        <YearlyOverview config={config} onLoadMonth={handleLoadMonthForYearly} cacheRevision={cacheRevision} />
-      </div>
+        <div className={activeView.id === "dash" ? "block" : "hidden"}>{dashboardContent}</div>
 
-      <div className={activeTab === "energy" ? "block" : "hidden"}>{energyContent}</div>
-      <div className={activeTab === "hourly" ? "block" : "hidden"}>{hourlyContent}</div>
-      <div className={activeTab === "optimize" ? "block" : "hidden"}>{optimizeContent}</div>
-      <div className={activeTab === "battery" ? "block" : "hidden"}>{batteryContent}</div>
-      <div className={activeTab === "compare" ? "block" : "hidden"}>
-        <MonthComparison config={config} cacheRevision={cacheRevision} />
-      </div>
-      <div className={activeTab === "roi" ? "block" : "hidden"}>{roiContent}</div>
-      <div className={activeTab === "bill" ? "block" : "hidden"}>{billContent}</div>
-      <div className={activeTab === "table" ? "block" : "hidden"}>{tableContent}</div>
-      <div className={activeTab === "ai" ? "block" : "hidden"}>
-        <AiChat
-          config={config}
-          monthKey={monthKey}
-          derived={derived}
-          bill={bill}
-          billWithoutSolar={billWithoutSolar}
-          tariff={activeTariff}
-          loadShift={loadShiftAnalysis}
-          hasFusionSolar={hasFusionSolar}
-          hasConsumption={hasConsumption}
-        />
+        <div className={activeView.id === "yearly" ? "block" : "hidden"}>
+          <YearlyOverview config={config} onLoadMonth={handleLoadMonthForYearly} onOpenMonth={handleOpenMonthFromYearly} cacheRevision={cacheRevision} />
+        </div>
+
+        <div className={activeView.id === "energy" ? "block" : "hidden"}>{energyContent}</div>
+        <div className={activeView.id === "hourly" ? "block" : "hidden"}>{hourlyContent}</div>
+        <div className={activeView.id === "optimize" ? "block" : "hidden"}>{optimizeContent}</div>
+        <div className={activeView.id === "battery" ? "block" : "hidden"}>{batteryContent}</div>
+        <div className={activeView.id === "compare" ? "block" : "hidden"}>
+          <MonthComparison config={config} cacheRevision={cacheRevision} />
+        </div>
+        <div className={activeView.id === "roi" ? "block" : "hidden"}>{roiContent}</div>
+        <div className={activeView.id === "bill" ? "block" : "hidden"}>{billContent}</div>
+        <div className={activeView.id === "table" ? "block" : "hidden"}>{tableContent}</div>
+        <div className={activeView.id === "ai" ? "block" : "hidden"}>
+          <AiChat
+            config={config}
+            monthKey={monthKey}
+            derived={derived}
+            bill={bill}
+            billWithoutSolar={billWithoutSolar}
+            tariff={activeTariff}
+            loadShift={loadShiftAnalysis}
+            hasFusionSolar={hasFusionSolar}
+            hasConsumption={hasConsumption}
+          />
+        </div>
       </div>
     </div>
   );
