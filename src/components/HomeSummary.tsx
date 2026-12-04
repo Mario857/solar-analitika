@@ -45,10 +45,12 @@ function findAlerts(
 ): HomeAlert[] {
   const selectedMonthKey = toMonthPrefix(props.selectedMonth);
   const analyzedDays = props.sortedDays.length;
-  const otherMonthsWithBill = (yearOverview?.monthsOfYear ?? [])
-    .filter((month) => month.hasConsumption && month.summary.monthKey !== selectedMonthKey)
-    .map((month) => month.summary);
   const sameMonthPreviousYear = yearOverview?.sameMonthPreviousYear ?? null;
+  /* Bills are seasonal: every winter month is far above the year's average, so the
+     only fair reference is the same calendar month a year earlier. */
+  const billReferenceMonths = sameMonthPreviousYear !== null && sameMonthPreviousYear.hasConsumption
+    ? [sameMonthPreviousYear.summary]
+    : [];
   const hasPreviousYearProduction =
     sameMonthPreviousYear !== null && sameMonthPreviousYear.hasFusionSolar && sameMonthPreviousYear.summary.analyzedDays > 0;
   const previousYearProductionPerDayKwh = sameMonthPreviousYear !== null && hasPreviousYearProduction
@@ -64,7 +66,7 @@ function findAlerts(
     hasConsumption: props.hasConsumption,
     todayDateKey,
     billPerDayEur: getComparableBillPerDay(props, daysInMonth),
-    otherMonthsBillPerDay: buildBillReference(otherMonthsWithBill),
+    otherMonthsBillPerDay: buildBillReference(billReferenceMonths),
     productionPerDayKwh,
     analyzedDays,
     previousYearProductionPerDayKwh,

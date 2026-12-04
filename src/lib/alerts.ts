@@ -1,7 +1,7 @@
 import { DailyEnergyData, MonthSummary } from "@/lib/types";
 import { formatEurRounded, formatNumberHr, formatPercentRounded } from "@/lib/formatHr";
 
-/** Bill per day above this multiple of the year's other months counts as unusually high */
+/** Bill per day above this multiple of the same month last year counts as unusually high */
 export const HIGH_BILL_RATIO_THRESHOLD = 1.5;
 /** Ignore "high bill" when the difference is pocket change — tiny bills swing by large ratios */
 export const HIGH_BILL_MIN_EXCESS_EUR_PER_MONTH = 10;
@@ -38,7 +38,7 @@ export interface HomeAlertInput {
   todayDateKey: string;
   /** This month's bill per day; null when no comparable bill exists (no consumption data, or too early in the month) */
   billPerDayEur: number | null;
-  /** Average bill per day over the other cached months of the same year */
+  /** Bill per day of the same calendar month one year earlier (bills are seasonal) */
   otherMonthsBillPerDay: DailyRateReference | null;
   /** This month's solar production per day; null without FusionSolar */
   productionPerDayKwh: number | null;
@@ -119,10 +119,9 @@ function detectHighBill(input: HomeAlertInput): HomeAlert | null {
   const excessPerMonthEur = (billPerDayEur - otherMonthsBillPerDay.valuePerDay) * AVERAGE_DAYS_PER_MONTH;
   const isUnusuallyHigh = ratio > HIGH_BILL_RATIO_THRESHOLD && excessPerMonthEur >= HIGH_BILL_MIN_EXCESS_EUR_PER_MONTH;
   if (!isUnusuallyHigh) return null;
-  const monthWord = otherMonthsBillPerDay.monthCount === 1 ? "drugog učitanog mjeseca" : "ostalih učitanih mjeseci";
   return {
     kind: "highBill",
-    message: `Račun je neuobičajeno visok: ${formatNumberHr(ratio, 1)}× više po danu od prosjeka ${monthWord} iste godine (oko ${formatEurRounded(excessPerMonthEur)} više mjesečno).`,
+    message: `Račun je neuobičajeno visok: ${formatNumberHr(ratio, 1)}× više po danu nego u istom mjesecu lani (oko ${formatEurRounded(excessPerMonthEur)} više mjesečno).`,
   };
 }
 
