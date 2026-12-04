@@ -1,7 +1,6 @@
 "use client";
 
 import { DailyEnergyData, DerivedMonthlyData, BillBreakdown, Config, MonthForecast, MonthSelection } from "@/lib/types";
-import { toMonthPrefix } from "@/lib/calculations";
 import { buildHomeHeadline } from "@/lib/homeHeadline";
 import { buildBillReference, detectHomeAlerts, toDateKey, HomeAlert } from "@/lib/alerts";
 import { useYearToDateSummary, YearCacheOverview } from "@/lib/useYearToDateSummary";
@@ -43,7 +42,6 @@ function findAlerts(
   daysInMonth: number,
   todayDateKey: string
 ): HomeAlert[] {
-  const selectedMonthKey = toMonthPrefix(props.selectedMonth);
   const analyzedDays = props.sortedDays.length;
   const sameMonthPreviousYear = yearOverview?.sameMonthPreviousYear ?? null;
   /* Bills are seasonal: every winter month is far above the year's average, so the
