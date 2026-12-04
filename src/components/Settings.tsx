@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, FormEvent } from "react";
 import { Config, SessionCredentials, TariffPeriod } from "@/lib/types";
 import { DEFAULTS } from "@/lib/config";
 
@@ -13,6 +13,12 @@ interface SettingsProps {
 }
 
 const SAVE_FEEDBACK_DURATION_MS = 2000;
+
+/* The credential <form>s exist so password managers offer to save and fill the
+   logins; a real submit (Enter key) would reload the SPA and wipe session state. */
+function preventFormSubmit(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault();
+}
 
 export default function Settings({ config, credentials, onSave, onReset, onCredentialsChange }: SettingsProps) {
   const [localConfig, setLocalConfig] = useState<Config>({ ...config });
@@ -188,20 +194,20 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
     <>
       <div className={sectionBox}>
         <h3 className={sectionHeading}>HEP Mjerenja</h3>
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
+        <form className="grid gap-4 grid-cols-1 sm:grid-cols-3" onSubmit={preventFormSubmit}>
           <div className={fieldGroup}>
             <label className={labelClasses}>Korisničko ime</label>
-            <input className={inputClasses} type="text" value={credentials.hepUsername} onChange={(e) => updateCredential("hepUsername", e.target.value)} placeholder="mjerenje.hep.hr korisnik" autoComplete="off" />
+            <input className={inputClasses} type="text" value={credentials.hepUsername} onChange={(e) => updateCredential("hepUsername", e.target.value)} placeholder="mjerenje.hep.hr korisnik" name="username" autoComplete="username" />
           </div>
           <div className={fieldGroup}>
             <label className={labelClasses}>Lozinka</label>
-            <input className={inputClasses} type="password" value={credentials.hepPassword} onChange={(e) => updateCredential("hepPassword", e.target.value)} placeholder="mjerenje.hep.hr lozinka" autoComplete="off" />
+            <input className={inputClasses} type="password" value={credentials.hepPassword} onChange={(e) => updateCredential("hepPassword", e.target.value)} placeholder="mjerenje.hep.hr lozinka" name="password" autoComplete="current-password" />
           </div>
           <div className={fieldGroup}>
             <label className={labelClasses}>Broj mjernog mjesta</label>
             <input className={inputClasses} type="text" value={localConfig.meter} onChange={(e) => updateField("meter", e.target.value)} />
           </div>
-        </div>
+        </form>
         <details className="mt-3">
           <summary className={`${labelClasses} cursor-pointer hover:text-amber`}>Ručni Bearer token (alternativa)</summary>
           <div className="mt-2">
@@ -213,14 +219,14 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
 
       <div className={sectionBox}>
         <h3 className={sectionHeading}>FusionSolar (Huawei)</h3>
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
+        <form className="grid gap-4 grid-cols-1 sm:grid-cols-2" onSubmit={preventFormSubmit}>
           <div className={fieldGroup}>
             <label className={labelClasses}>Korisničko ime</label>
-            <input className={inputClasses} type="text" value={credentials.fusionSolarUsername} onChange={(e) => updateCredential("fusionSolarUsername", e.target.value)} placeholder="FusionSolar email ili korisnik" autoComplete="off" />
+            <input className={inputClasses} type="text" value={credentials.fusionSolarUsername} onChange={(e) => updateCredential("fusionSolarUsername", e.target.value)} placeholder="FusionSolar email ili korisnik" name="username" autoComplete="username" />
           </div>
           <div className={fieldGroup}>
             <label className={labelClasses}>Lozinka</label>
-            <input className={inputClasses} type="password" value={credentials.fusionSolarPassword} onChange={(e) => updateCredential("fusionSolarPassword", e.target.value)} placeholder="FusionSolar lozinka" autoComplete="off" />
+            <input className={inputClasses} type="password" value={credentials.fusionSolarPassword} onChange={(e) => updateCredential("fusionSolarPassword", e.target.value)} placeholder="FusionSolar lozinka" name="password" autoComplete="current-password" />
           </div>
           <div className={fieldGroup}>
             <label className={labelClasses}>Station DN</label>
@@ -231,7 +237,7 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
             <input className={inputClasses} type="text" value={localConfig.fusionSolarSubdomain} onChange={(e) => updateField("fusionSolarSubdomain", e.target.value)} placeholder="uni004eu5" />
             <span className={unitClasses}>Prefiks iz FusionSolar URL-a</span>
           </div>
-        </div>
+        </form>
         <details className="mt-3">
           <summary className={`${labelClasses} cursor-pointer hover:text-amber`}>Ručni cookie (alternativa)</summary>
           <div className="mt-2">
