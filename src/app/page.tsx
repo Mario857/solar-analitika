@@ -981,11 +981,16 @@ export default function Home() {
     </div>
   );
 
+  /* "Detalji mjeseca": heatmap first, then the CSV export and the daily table
+     that used to live on a separate "Tablica" view. */
   const hourlyContent = hasData && derived ? (
-    <HourlyProfile sortedDays={sortedDays} hourlyData={hourlyData} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} />
+    <>
+      <HourlyProfile sortedDays={sortedDays} hourlyData={hourlyData} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} />
+      <DataTable dailyData={dailyData} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} selectedMonth={selectedMonth} />
+    </>
   ) : (
     <div className={sectionBox}>
-      <h3 className={sectionHeading}>Satni profil</h3>
+      <h3 className={sectionHeading}>Detalji mjeseca</h3>
       <p className={noteText}>Pokrenite analizu.</p>
     </div>
   );
@@ -1009,35 +1014,29 @@ export default function Home() {
     </div>
   );
 
-  const tableContent = hasData && derived ? (
-    <DataTable dailyData={dailyData} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} />
+  /* "Što ako": battery verdict first, then load shifting — both on one page */
+  const batteryContent = hasData && hasConsumption && derived && loadShiftAnalysis ? (
+    <>
+      <BatterySimulator
+        sortedDays={sortedDays}
+        hourlyData={hourlyData}
+        derived={derived}
+        tariff={activeTariff}
+        selectedMonth={selectedMonth}
+      />
+      <LoadShiftInsights
+        analysis={loadShiftAnalysis}
+        hasFusionSolar={hasFusionSolar}
+        sortedDays={sortedDays}
+        hourlyData={hourlyData}
+        derived={derived}
+        tariff={activeTariff}
+        selectedMonth={selectedMonth}
+      />
+    </>
   ) : (
     <div className={sectionBox}>
-      <h3 className={sectionHeading}>Tablica</h3>
-      <p className={noteText}>Pokrenite analizu.</p>
-    </div>
-  );
-
-  const optimizeContent = hasData && loadShiftAnalysis ? (
-    <LoadShiftInsights analysis={loadShiftAnalysis} hasFusionSolar={hasFusionSolar} />
-  ) : (
-    <div className={sectionBox}>
-      <h3 className={sectionHeading}>Optimizacija potrošnje</h3>
-      <p className={noteText}>{billEmptyMessage}</p>
-    </div>
-  );
-
-  const batteryContent = hasData && hasConsumption && derived ? (
-    <BatterySimulator
-      sortedDays={sortedDays}
-      hourlyData={hourlyData}
-      derived={derived}
-      tariff={activeTariff}
-      selectedMonth={selectedMonth}
-    />
-  ) : (
-    <div className={sectionBox}>
-      <h3 className={sectionHeading}>Simulacija baterije</h3>
+      <h3 className={sectionHeading}>Što ako</h3>
       <p className={noteText}>{billEmptyMessage}</p>
     </div>
   );
@@ -1109,14 +1108,12 @@ export default function Home() {
 
         <div className={activeView.id === "energy" ? "block" : "hidden"}>{energyContent}</div>
         <div className={activeView.id === "hourly" ? "block" : "hidden"}>{hourlyContent}</div>
-        <div className={activeView.id === "optimize" ? "block" : "hidden"}>{optimizeContent}</div>
         <div className={activeView.id === "battery" ? "block" : "hidden"}>{batteryContent}</div>
         <div className={activeView.id === "compare" ? "block" : "hidden"}>
           <MonthComparison config={config} cacheRevision={cacheRevision} />
         </div>
         <div className={activeView.id === "roi" ? "block" : "hidden"}>{roiContent}</div>
         <div className={activeView.id === "bill" ? "block" : "hidden"}>{billContent}</div>
-        <div className={activeView.id === "table" ? "block" : "hidden"}>{tableContent}</div>
         <div className={activeView.id === "ai" ? "block" : "hidden"}>
           <AiChat
             config={config}
