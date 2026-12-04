@@ -35,6 +35,35 @@ interface SettingsProps {
 const AUTO_SAVE_DELAY_MS = 500;
 const SAVE_FEEDBACK_DURATION_MS = 2000;
 
+const MAX_PANEL_TILT_DEGREES = 90;
+
+/* Azimuth values follow the Open-Meteo convention the weather request uses:
+   0° = south, negative = towards east, positive = towards west, 180° = north. */
+const PANEL_AZIMUTH_OPTIONS: { label: string; azimuthDegrees: number }[] = [
+  { label: "Jug", azimuthDegrees: 0 },
+  { label: "Jugoistok", azimuthDegrees: -45 },
+  { label: "Istok", azimuthDegrees: -90 },
+  { label: "Jugozapad", azimuthDegrees: 45 },
+  { label: "Zapad", azimuthDegrees: 90 },
+  { label: "Sjeveroistok", azimuthDegrees: -135 },
+  { label: "Sjeverozapad", azimuthDegrees: 135 },
+  { label: "Sjever", azimuthDegrees: 180 },
+];
+
+/** Empty or unparseable text means "not set" (null), never 0° — a flat panel is a real answer */
+function parsePanelTilt(text: string): number | null {
+  if (text.trim() === "") return null;
+  const tiltDegrees = Number(text.replace(",", "."));
+  if (!Number.isFinite(tiltDegrees)) return null;
+  return Math.min(MAX_PANEL_TILT_DEGREES, Math.max(0, tiltDegrees));
+}
+
+function parsePanelAzimuth(text: string): number | null {
+  if (text === "") return null;
+  const azimuthDegrees = Number(text);
+  return Number.isFinite(azimuthDegrees) ? azimuthDegrees : null;
+}
+
 type SaveStatus = "idle" | "pending" | "saved";
 
 const SAVE_STATUS_MESSAGES: Record<SaveStatus, string> = {
@@ -92,6 +121,10 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
   const updateField = <K extends keyof Config>(key: K, value: Config[K]) => {
     updateConfig((previous) => ({ ...previous, [key]: value }));
   };
+
+  const panelAzimuthOptions = PANEL_AZIMUTH_OPTIONS.map((option) => (
+    <option key={option.azimuthDegrees} value={option.azimuthDegrees}>{option.label}</option>
+  ));
 
   const updateTariffPrice = (key: NumericTariffKey, value: number) => {
     updateField(key, value);
@@ -355,6 +388,37 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
               aria-describedby={fieldId("installation-date-help")}
             />
             <span id={fieldId("installation-date-help")} className={HELP_TEXT_CLASSES}>Za praćenje napretka otplate</span>
+          </div>
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("panel-tilt")} className={LABEL_CLASSES}>Nagib panela (°)</label>
+            <input
+              id={fieldId("panel-tilt")}
+              className={INPUT_CLASSES}
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={MAX_PANEL_TILT_DEGREES}
+              step={1}
+              value={localConfig.panelTiltDegrees ?? ""}
+              onChange={(event) => updateField("panelTiltDegrees", parsePanelTilt(event.target.value))}
+              placeholder="nije postavljeno"
+              aria-describedby={fieldId("panel-tilt-help")}
+            />
+            <span id={fieldId("panel-tilt-help")} className={HELP_TEXT_CLASSES}>0° = vodoravno, 90° = okomito; tipičan kosi krov 25–35°</span>
+          </div>
+          <div className={FIELD_GROUP_CLASSES}>
+            <label htmlFor={fieldId("panel-azimuth")} className={LABEL_CLASSES}>Orijentacija panela</label>
+            <select
+              id={fieldId("panel-azimuth")}
+              className={INPUT_CLASSES}
+              value={localConfig.panelAzimuthDegrees ?? ""}
+              onChange={(event) => updateField("panelAzimuthDegrees", parsePanelAzimuth(event.target.value))}
+              aria-describedby={fieldId("panel-azimuth-help")}
+            >
+              <option value="">Nije postavljeno</option>
+              {panelAzimuthOptions}
+            </select>
+            <span id={fieldId("panel-azimuth-help")} className={HELP_TEXT_CLASSES}>Strana svijeta prema kojoj paneli gledaju — s nagibom omogućuje ocjenu učinkovitosti</span>
           </div>
         </div>
         <div className="mt-4">

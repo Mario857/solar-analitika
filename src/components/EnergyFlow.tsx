@@ -12,10 +12,12 @@ export default function EnergyFlow({ derived, hasFusionSolar }: EnergyFlowProps)
   const panelValue = hasFusionSolar ? `${derived.totalSolarProduction.toFixed(1)} kWh` : "N/A kWh";
   const netGridFlow = (derived.totalConsumed - derived.totalFeedIn).toFixed(0);
 
+  /* One plain sentence instead of two jargon percentages (samopotrošnja /
+     samodostatnost) that most owners cannot tell apart. */
   const summaryContent = hasFusionSolar ? (
     <>
-      Samopotrošnja: <b style={{ color: "#15b89a" }}>{derived.selfConsumptionRate.toFixed(0)}%</b> |
-      Samodostatnost: <b style={{ color: "#27c96a" }}>{derived.selfSufficiency.toFixed(0)}%</b>
+      Od proizvedene energije kuća je izravno potrošila <b style={{ color: "#15b89a" }}>{derived.selfConsumptionRate.toFixed(0)} %</b>,
+      a sunce je pokrilo <b style={{ color: "#27c96a" }}>{derived.selfSufficiency.toFixed(0)} %</b> ukupne potrošnje kuće.
     </>
   ) : (
     "Povežite FusionSolar za punu analizu"
@@ -47,7 +49,7 @@ export default function EnergyFlow({ derived, hasFusionSolar }: EnergyFlowProps)
           <div className="font-mono text-xs text-text-dim leading-normal mt-2">neto: {netGridFlow} kWh</div>
         </div>
       </div>
-      <div className="font-mono text-xs text-text-dim leading-normal mt-3 text-center">{summaryContent}</div>
+      <p className="text-sm text-text leading-normal mt-3 text-center">{summaryContent}</p>
     </div>
   );
 }

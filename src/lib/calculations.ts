@@ -29,6 +29,12 @@ import {
   MeasuredMonthSavings,
   CalendarMonthSavings,
 } from "@/lib/types";
+import {
+  ExpectedProductionAnalysis,
+  ExpectedProductionClassification,
+  ExpectedProductionDay,
+  PanelOrientation,
+} from "@/lib/types";
 import { resolveTariff } from "@/lib/config";
 
 const HOURS_IN_DAY = 24;
@@ -618,12 +624,35 @@ export function compareTariffModels(
 }
 
 /**
- * Calculate system efficiency by comparing actual production against
- * theoretical maximum based on installed kWp and solar irradiance (GHI).
+ * Both panel angles are needed before tilted irradiance can be requested.
+ * A flat panel (tilt 0) faces no direction, so its azimuth does not matter.
+ * Returns null while the user has not told us how the panels are mounted.
+ */
+export function resolvePanelOrientation(
+  panelTiltDegrees: number | null,
+  panelAzimuthDegrees: number | null
+): PanelOrientation | null {
+  /* typeof rather than a null check: configs imported from elsewhere may carry
+     a string or undefined here, and NaN must never reach the weather request */
+  if (typeof panelTiltDegrees !== "number" || !Number.isFinite(panelTiltDegrees)) return null;
+  if (panelTiltDegrees === 0) return { tiltDegrees: 0, azimuthDegrees: 0 };
+  if (typeof panelAzimuthDegrees !== "number" || !Number.isFinite(panelAzimuthDegrees)) return null;
+  return { tiltDegrees: panelTiltDegrees, azimuthDegrees: panelAzimuthDegrees };
+}
+
+/**
+ * Calculate system efficiency by comparing actual production against the
+ * theoretical maximum from installed kWp and irradiance IN THE PLANE OF THE PANELS.
  *
  * Theoretical kWh = kWp × Peak Sun Hours (PSH)
- * PSH = daily GHI (Wh/m²) / 1000
+ * PSH = daily tilted irradiance (Wh/m²) / 1000
  * Performance Ratio (PR) = Actual / Theoretical × 100%
+ *
+ * Horizontal irradiance (GHI) is deliberately not used as a fallback. A tilted
+ * south roof collects far more than a horizontal plane in winter and less in
+ * high summer, so PR against GHI swings with the season and produced a false
+ * "possible losses" warning (68.9 % in September). Days without tilted
+ * irradiance are skipped; with none at all the result is null and no verdict is shown.
  */
 export function calculateSystemEfficiency(
   derived: DerivedMonthlyData,
@@ -632,10 +661,10 @@ export function calculateSystemEfficiency(
 ): SystemEfficiency | null {
   if (installedKwp <= 0 || weatherRadiation.length === 0) return null;
 
-  /* Build a lookup from date to GHI */
-  const ghiByDate = new Map<string, number>();
-  for (const wr of weatherRadiation) {
-    ghiByDate.set(wr.date, wr.dailyGhiWh);
+  const tiltedIrradianceByDate = new Map<string, number>();
+  for (const radiationDay of weatherRadiation) {
+    if (radiationDay.dailyTiltedWh === undefined) continue;
+    tiltedIrradianceByDate.set(radiationDay.date, radiationDay.dailyTiltedWh);
   }
 
   const dailyEfficiency: DailyEfficiency[] = [];
@@ -643,14 +672,14 @@ export function calculateSystemEfficiency(
   let totalTheoreticalKwh = 0;
 
   for (const day of derived.days) {
-    const ghiWh = ghiByDate.get(day.date);
-    if (ghiWh === undefined || ghiWh <= 0) continue;
+    const tiltedIrradianceWh = tiltedIrradianceByDate.get(day.date);
+    if (tiltedIrradianceWh === undefined || tiltedIrradianceWh <= 0) continue;
 
     /* Use solar production if available (FusionSolar), else feed-in as proxy */
     const actualKwh = day.solarProduction > 0 ? day.solarProduction : day.feedIn;
     if (actualKwh <= 0) continue;
 
-    const peakSunHours = ghiWh / 1000;
+    const peakSunHours = tiltedIrradianceWh / 1000;
     const theoreticalKwh = installedKwp * peakSunHours;
     const pr = theoreticalKwh > 0 ? (actualKwh / theoreticalKwh) * 100 : 0;
 
@@ -706,6 +735,93 @@ export function calculateSystemEfficiency(
     productionDays,
     isPartialCoverage: coveredDays < productionDays,
     healthStatus,
+  };
+}
+
+/**
+ * Share of the theoretical maximum (kWp × irradiance) a healthy residential
+ * system actually delivers. The ~20 % covers temperature, inverter, cable and
+ * soiling losses; 0.80 is the usual planning value for a modern rooftop system.
+ */
+export const REFERENCE_PERFORMANCE_RATIO = 0.8;
+
+/**
+ * Below this much daily irradiance in the panel plane (kWh/m²) a day counts as
+ * overcast. Production is then a handful of kWh and dominated by effects the
+ * simple model ignores (diffuse light, inverter start-up threshold, snow), so
+ * the ratio to expectation says nothing about system health.
+ */
+const MEANINGFUL_SUN_KWH_PER_SQUARE_METER = 1.0;
+
+/** A day with meaningful sun that delivers under this share of expectation is flagged */
+const BELOW_EXPECTED_RATIO = 0.7;
+
+/**
+ * Compare each day's production with what the weather allowed:
+ * expected kWh = installed kWp × irradiance in the panel plane (kWh/m²) × reference PR.
+ *
+ * Needs tilted irradiance, so it returns null until panel tilt and azimuth are
+ * set — an expectation built on horizontal irradiance would be wrong by season.
+ * Today is left out because HEP and FusionSolar deliver the current day late and
+ * half a day of production would read as a fault.
+ *
+ * `actualVsExpectedPercent` is the month-level figure meant for the home screen.
+ */
+export function calculateExpectedProduction(
+  derived: DerivedMonthlyData,
+  weatherRadiation: WeatherDayRadiation[],
+  installedKwp: number
+): ExpectedProductionAnalysis | null {
+  if (installedKwp <= 0) return null;
+
+  const tiltedIrradianceByDate = new Map<string, number>();
+  for (const radiationDay of weatherRadiation) {
+    if (radiationDay.dailyTiltedWh === undefined) continue;
+    tiltedIrradianceByDate.set(radiationDay.date, radiationDay.dailyTiltedWh);
+  }
+
+  const todayKey = formatLocalDateKey(new Date());
+  const days: ExpectedProductionDay[] = [];
+  let totalActualKwh = 0;
+  let totalExpectedKwh = 0;
+
+  for (const day of derived.days) {
+    if (day.date >= todayKey) continue;
+
+    const tiltedIrradianceWh = tiltedIrradianceByDate.get(day.date);
+    if (tiltedIrradianceWh === undefined || tiltedIrradianceWh <= 0) continue;
+
+    /* All-zero rows are days the meter has not reported yet, not dead panels */
+    const hasMeterData = day.feedIn > 0 || day.consumed > 0;
+    if (!hasMeterData && day.solarProduction <= 0) continue;
+    /* Energy reached the grid, so the panels worked — only the production record
+       is missing. Counting it as zero would raise a false alarm. */
+    if (day.solarProduction <= 0 && day.feedIn > 0) continue;
+
+    const irradianceKwhPerSquareMeter = tiltedIrradianceWh / 1000;
+    const expectedKwh = installedKwp * irradianceKwhPerSquareMeter * REFERENCE_PERFORMANCE_RATIO;
+    const actualKwh = day.solarProduction;
+
+    const classification: ExpectedProductionClassification = (() => {
+      if (irradianceKwhPerSquareMeter < MEANINGFUL_SUN_KWH_PER_SQUARE_METER) return "cloudy";
+      if (actualKwh < expectedKwh * BELOW_EXPECTED_RATIO) return "belowExpected";
+      return "inLineWithWeather";
+    })();
+
+    days.push({ date: day.date, actualKwh, expectedKwh, irradianceKwhPerSquareMeter, classification });
+    totalActualKwh += actualKwh;
+    totalExpectedKwh += expectedKwh;
+  }
+
+  if (days.length === 0 || totalExpectedKwh <= 0) return null;
+
+  return {
+    days,
+    totalActualKwh,
+    totalExpectedKwh,
+    actualVsExpectedPercent: (totalActualKwh / totalExpectedKwh) * 100,
+    belowExpectedDayCount: days.filter((day) => day.classification === "belowExpected").length,
+    cloudyDayCount: days.filter((day) => day.classification === "cloudy").length,
   };
 }
 
@@ -838,6 +954,20 @@ export function calculateDegradation(
     lastMonth: lastMonthKey,
     totalMonths: spanMonths,
   };
+}
+
+/** Two full years: with less, one unusually sunny or dull year IS the "trend" */
+const MIN_DEGRADATION_HISTORY_MONTHS = 24;
+
+/**
+ * Whether the degradation estimate is solid enough to put in front of the user.
+ * Real degradation is ~0.5 %/year while weather moves a month's yield by ±20 %,
+ * so anything short of two years and several same-month pairs is noise that
+ * would only worry the owner.
+ */
+export function isDegradationConclusive(analysis: DegradationAnalysis | null): analysis is DegradationAnalysis {
+  if (analysis === null) return false;
+  return analysis.isReliable && analysis.totalMonths >= MIN_DEGRADATION_HISTORY_MONTHS;
 }
 
 const SOLAR_PRODUCTION_THRESHOLD_KW = 0.1;
@@ -1209,22 +1339,50 @@ const MIN_WEATHER_SCALE = 0.05;
 /** Maximum scale factor clamp to prevent extreme outliers */
 const MAX_WEATHER_SCALE = 3.0;
 
+/** Hourly irradiance as returned by /api/weather (Open-Meteo shape) */
+export interface HourlyRadiationResponse {
+  hourly: {
+    time: string[];
+    shortwave_radiation: (number | null)[];
+    /** Present only when the request carried panel tilt and azimuth */
+    global_tilted_irradiance?: (number | null)[];
+  };
+}
+
 /**
- * Parse Open-Meteo hourly response into daily GHI totals.
- * Sums hourly shortwave_radiation (W/m²) per day.
+ * Parse Open-Meteo hourly response into daily irradiance totals.
+ * Hourly values are the mean W/m² over the preceding hour, so their sum is Wh/m².
  */
 export function aggregateHourlyRadiationToDaily(
-  response: { hourly: { time: string[]; shortwave_radiation: number[] } }
+  response: HourlyRadiationResponse
 ): WeatherDayRadiation[] {
-  const dailyMap: Record<string, number> = {};
+  const dailyGhiWhByDate: Record<string, number> = {};
+  const dailyTiltedWhByDate: Record<string, number> = {};
+  /* A day with any missing tilted hour gets no tilted total at all — a partial
+     sum would understate irradiance and flatter the Performance Ratio. */
+  const datesWithTiltedGaps = new Set<string>();
+  const tiltedSeries = response.hourly.global_tilted_irradiance;
 
   for (let i = 0; i < response.hourly.time.length; i++) {
     const date = response.hourly.time[i].slice(0, 10);
     const radiation = response.hourly.shortwave_radiation[i] ?? 0;
-    dailyMap[date] = (dailyMap[date] ?? 0) + radiation;
+    dailyGhiWhByDate[date] = (dailyGhiWhByDate[date] ?? 0) + radiation;
+
+    const tiltedRadiation = tiltedSeries?.[i];
+    if (tiltedRadiation === null || tiltedRadiation === undefined) {
+      /* A missing tilted value in an hour with no horizontal light is just night
+         and adds nothing; only a missing daylight hour makes the day unusable. */
+      if (!tiltedSeries || radiation > 0) datesWithTiltedGaps.add(date);
+    } else {
+      dailyTiltedWhByDate[date] = (dailyTiltedWhByDate[date] ?? 0) + tiltedRadiation;
+    }
   }
 
-  return Object.entries(dailyMap).map(([date, dailyGhiWh]) => ({ date, dailyGhiWh }));
+  return Object.entries(dailyGhiWhByDate).map(([date, dailyGhiWh]) => {
+    const dailyTiltedWh = dailyTiltedWhByDate[date];
+    if (datesWithTiltedGaps.has(date) || dailyTiltedWh === undefined) return { date, dailyGhiWh };
+    return { date, dailyGhiWh, dailyTiltedWh };
+  });
 }
 
 /**
@@ -1235,19 +1393,31 @@ export function calculateGhiScaleFactors(
   historicalDays: WeatherDayRadiation[],
   forecastDays: WeatherDayRadiation[]
 ): Record<string, number> {
+  /* Irradiance in the panel plane tracks production more closely than horizontal
+     GHI (a low winter sun adds little GHI but a lot on a tilted roof). It is only
+     used when every usable day has it — a ratio of tilted to horizontal values
+     would be meaningless. */
+  const usableDays = [...historicalDays, ...forecastDays].filter((day) => day.dailyGhiWh > 0);
+  const shouldUseTilted = usableDays.length > 0 && usableDays.every((day) => day.dailyTiltedWh !== undefined);
+  const resolveIrradianceWh = (day: WeatherDayRadiation): number => {
+    if (shouldUseTilted) return day.dailyTiltedWh ?? 0;
+    return day.dailyGhiWh;
+  };
+
   /* Days with zero GHI are almost always API gaps, not genuinely sunless days —
      Open-Meteo returns nulls past its archive window. Averaging them in drags the
      baseline down and makes every forecast day look sunnier than average. */
-  const validHistorical = historicalDays.filter((day) => day.dailyGhiWh > 0);
-  const historicalTotal = validHistorical.reduce((sum, day) => sum + day.dailyGhiWh, 0);
+  const validHistorical = historicalDays.filter((day) => resolveIrradianceWh(day) > 0);
+  const historicalTotal = validHistorical.reduce((sum, day) => sum + resolveIrradianceWh(day), 0);
   const historicalAvg = validHistorical.length > 0 ? historicalTotal / validHistorical.length : 0;
 
   if (historicalAvg <= 0) return {};
 
   const scaleFactors: Record<string, number> = {};
   for (const day of forecastDays) {
-    if (day.dailyGhiWh <= 0) continue;
-    const raw = day.dailyGhiWh / historicalAvg;
+    const forecastIrradianceWh = resolveIrradianceWh(day);
+    if (forecastIrradianceWh <= 0) continue;
+    const raw = forecastIrradianceWh / historicalAvg;
     scaleFactors[day.date] = Math.max(MIN_WEATHER_SCALE, Math.min(MAX_WEATHER_SCALE, raw));
   }
   return scaleFactors;

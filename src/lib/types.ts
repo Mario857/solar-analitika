@@ -196,6 +196,16 @@ export interface Config extends TariffPrices {
   openRouterApiKey: string;
   /** OpenRouter model id (e.g. "anthropic/claude-sonnet-4.5") */
   openRouterModel: string;
+  /** Panel tilt from horizontal in degrees (0 = flat, 90 = vertical); null until the user sets it */
+  panelTiltDegrees: number | null;
+  /** Panel compass direction, Open-Meteo convention: 0 = south, −90 = east, 90 = west, ±180 = north; null until set */
+  panelAzimuthDegrees: number | null;
+}
+
+/** Fixed panel orientation — both angles known, ready to request tilted irradiance */
+export interface PanelOrientation {
+  tiltDegrees: number;
+  azimuthDegrees: number;
 }
 
 /** Single message in the AI assistant conversation */
@@ -300,8 +310,38 @@ export interface RoiAnalysis {
 /** Daily solar radiation data from Open-Meteo */
 export interface WeatherDayRadiation {
   date: string;
-  /** Sum of hourly shortwave radiation (W/m² · h) */
+  /** Sum of hourly shortwave radiation on a horizontal surface (Wh/m²) */
   dailyGhiWh: number;
+  /** Sum of hourly irradiance in the plane of the panels (Wh/m²) — only when
+      tilt and azimuth were sent with the weather request and every hour of the day has a value */
+  dailyTiltedWh?: number;
+}
+
+/** How one day's production compares with what the weather allowed */
+export type ExpectedProductionClassification = "inLineWithWeather" | "belowExpected" | "cloudy";
+
+/** One day of actual production against the weather-based expectation */
+export interface ExpectedProductionDay {
+  date: string;
+  actualKwh: number;
+  /** installed kWp × plane-of-array irradiance × reference PR */
+  expectedKwh: number;
+  /** Daily irradiance in the plane of the panels (kWh/m²) */
+  irradianceKwhPerSquareMeter: number;
+  classification: ExpectedProductionClassification;
+}
+
+/** Month-level comparison of production against the weather-based expectation */
+export interface ExpectedProductionAnalysis {
+  days: ExpectedProductionDay[];
+  totalActualKwh: number;
+  totalExpectedKwh: number;
+  /** Actual as a share of expected over the compared days (%) — the headline number */
+  actualVsExpectedPercent: number;
+  /** Days with enough sun to judge that still produced well under the expectation */
+  belowExpectedDayCount: number;
+  /** Days where irradiance itself was too low to judge the system */
+  cloudyDayCount: number;
 }
 
 export interface MonthForecast {
@@ -389,7 +429,7 @@ export interface SystemEfficiency {
   performanceRatioPercent: number;
   /** Total actual production (kWh) */
   actualProductionKwh: number;
-  /** Total theoretical max production (kWh) based on kWp and GHI */
+  /** Total theoretical max production (kWh) based on kWp and irradiance in the plane of the panels */
   theoreticalProductionKwh: number;
   /** Per-day efficiency data points */
   dailyEfficiency: DailyEfficiency[];
