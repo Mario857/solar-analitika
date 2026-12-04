@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { DailyEnergyData, DerivedMonthlyData, BillBreakdown } from "@/lib/types";
+import { DailyEnergyData, DerivedMonthlyData, BillBreakdown, Config, MonthSelection } from "@/lib/types";
+import { usePreviousMonthSummary, PreviousMonthSummary } from "@/lib/usePreviousMonthSummary";
 
 interface CardsProps {
   sortedDays: string[];
@@ -11,17 +11,78 @@ interface CardsProps {
   billWithoutSolar: number | null;
   hasFusionSolar: boolean;
   hasConsumption: boolean;
+  config: Config;
+  selectedMonth: MonthSelection;
+  cacheRevision: number;
 }
 
-interface CardDefinition {
+type MetricId =
+  | "savings"
+  | "bill"
+  | "selfSufficiency"
+  | "production"
+  | "feedIn"
+  | "consumed"
+  | "netBilled"
+  | "selfConsumed"
+  | "household"
+  | "peakPower"
+  | "surplusCredit";
+
+/** How a month-over-month change is expressed: euro difference, kWh percent change, or percentage points */
+type DeltaKind = "eur" | "kwh" | "points";
+
+interface MetricComparison {
+  currentValue: number;
+  previousValue: number;
+  currentDays: number;
+  previousDays: number;
+  /* Bill is the only hero metric where a decrease is good news */
+  isHigherBetter: boolean;
+  kind: DeltaKind;
+}
+
+interface MetricDefinition {
+  id: MetricId;
   label: string;
+  isAvailable: boolean;
   value: string;
   subtitle: string;
+  /** Shown under the "—" placeholder so the user knows why the value is missing */
+  missingReason: string;
   colorClass: string;
+  comparison: MetricComparison | null;
 }
 
-const CARD_ANIMATION_DELAY_MS = 40;
-const SAVINGS_DISPLAY_THRESHOLD = 1;
+interface DeltaDisplay {
+  text: string;
+  toneClass: string;
+  description: string;
+}
+
+const MISSING_CONSUMPTION_REASON = "nema podataka o potrošnji";
+const MISSING_FUSION_SOLAR_REASON = "potreban FusionSolar";
+/* Each hero slot lists metrics by priority; the first available one wins, otherwise the
+   first one is shown as a "—" placeholder so the row never collapses between months. */
+const HERO_SLOT_PRIORITIES: MetricId[][] = [
+  ["savings", "feedIn"],
+  ["bill", "production"],
+  ["selfSufficiency", "feedIn", "peakPower"],
+];
+/* Fixed order so the secondary grid keeps its shape no matter which metrics went to the hero row */
+const SECONDARY_METRIC_ORDER: MetricId[] = [
+  "production",
+  "feedIn",
+  "consumed",
+  "netBilled",
+  "selfConsumed",
+  "household",
+  "peakPower",
+  "surplusCredit",
+  "savings",
+  "bill",
+  "selfSufficiency",
+];
 
 const VALUE_COLOR_MAP: Record<string, string> = {
   "accent-blue": "text-blue",
@@ -31,19 +92,74 @@ const VALUE_COLOR_MAP: Record<string, string> = {
   "accent-orange": "text-orange",
 };
 
-export default function Cards({
-  sortedDays,
-  dailyData,
-  derived,
-  bill,
-  billWithoutSolar,
-  hasFusionSolar,
-  hasConsumption,
-}: CardsProps) {
-  const [visibleCount, setVisibleCount] = useState(0);
+function getValueColor(metric: MetricDefinition): string {
+  if (!metric.isAvailable) return "text-text-dim";
+  return VALUE_COLOR_MAP[metric.colorClass] || "text-amber";
+}
+
+/**
+ * Compares against the previous month. When the two months cover a different number of
+ * days (e.g. the current month is still in progress), extensive totals are scaled to the
+ * current day count so a half month isn't reported as a 50 % drop.
+ */
+function formatDelta(comparison: MetricComparison): DeltaDisplay | null {
+  const hasDifferentDayCount = comparison.currentDays !== comparison.previousDays && comparison.previousDays > 0;
+  const shouldScaleByDays = comparison.kind !== "points" && hasDifferentDayCount;
+  const previousComparable = shouldScaleByDays
+    ? (comparison.previousValue / comparison.previousDays) * comparison.currentDays
+    : comparison.previousValue;
+  const difference = comparison.currentValue - previousComparable;
+  // A kWh percent change against a zero month is meaningless
+  if (comparison.kind === "kwh" && previousComparable <= 0) return null;
+  const description = shouldScaleByDays
+    ? "u odnosu na prethodni mjesec (preračunato po danu)"
+    : "u odnosu na prethodni mjesec";
+
+  const formattedChange = (() => {
+    if (comparison.kind === "eur") return `${Math.abs(difference).toFixed(0)} €`;
+    if (comparison.kind === "points") return `${Math.abs(difference).toFixed(0)} p.p.`;
+    return `${Math.abs((difference / previousComparable) * 100).toFixed(0)} %`;
+  })();
+
+  const isUnchanged = Number.parseFloat(formattedChange) === 0;
+  if (isUnchanged) return { text: "= bez promjene", toneClass: "text-text-dim", description };
+
+  const isIncrease = difference > 0;
+  const isGoodChange = isIncrease === comparison.isHigherBetter;
+  const arrow = isIncrease ? "▲" : "▼";
+  const toneClass = isGoodChange ? "text-green" : "text-red";
+  return { text: `${arrow} ${formattedChange}`, toneClass, description };
+}
+
+function buildMetrics(
+  props: CardsProps,
+  previousMonth: PreviousMonthSummary | null
+): Record<MetricId, MetricDefinition> {
+  const { sortedDays, dailyData, derived, bill, billWithoutSolar, hasFusionSolar, hasConsumption } = props;
+  const currentDays = sortedDays.length;
+  const previousSummary = previousMonth?.summary ?? null;
+  const previousDays = previousSummary?.analyzedDays ?? 0;
+  const hasPreviousConsumption = previousMonth?.hasConsumption ?? false;
+  const hasPreviousFusionSolar = previousMonth?.hasFusionSolar ?? false;
+
+  const compareWith = (
+    currentValue: number,
+    previousValue: number | null,
+    isHigherBetter: boolean,
+    kind: DeltaKind
+  ): MetricComparison | null => {
+    if (previousValue === null) return null;
+    return { currentValue, previousValue, currentDays, previousDays, isHigherBetter, kind };
+  };
 
   // Real savings compare against effective cost (invoice minus otkup payout); 0 € without solar is a valid value
+  const hasBill = hasConsumption && bill !== null && billWithoutSolar !== null;
   const savings = bill && billWithoutSolar !== null ? billWithoutSolar - bill.effectiveCostEur : 0;
+  const billTotal = bill?.total ?? 0;
+  const netBilledKwh = bill?.netBilledKwh ?? 0;
+  const surplusCreditEur = bill?.surplusCreditEur ?? 0;
+  const surplusKwh = bill?.surplusKwh ?? 0;
+
   const peakGenerationKw = Math.max(...sortedDays.map((day) => dailyData[day].peakGenerationKw));
   const peakGenerationDay = sortedDays.find((day) => dailyData[day].peakGenerationKw === peakGenerationKw);
   /* "05-18" next to a kW value reads as a time — spell out the date and add the
@@ -57,69 +173,185 @@ export default function Cards({
     return timeOfDay ? `kW · ${dateLabel} u ${timeOfDay}` : `kW · ${dateLabel}`;
   })();
 
-  const cards: CardDefinition[] = [
-    ...(hasFusionSolar
-      ? [{ label: "Proizvodnja panela", value: derived.totalSolarProduction.toFixed(1), subtitle: "kWh (FusionSolar)", colorClass: "accent-orange" }]
-      : []),
-    { label: "Predano u mrežu", value: derived.totalFeedIn.toFixed(1), subtitle: "kWh", colorClass: "" },
-    ...(hasConsumption
-      ? [{ label: "Preuzeto iz mreže", value: derived.totalConsumed.toFixed(1), subtitle: "kWh", colorClass: "accent-blue" }]
-      : []),
-    ...(hasConsumption && bill
-      ? [{ label: "Neto obračun", value: bill.netBilledKwh.toFixed(0), subtitle: "kWh (za HEP račun)", colorClass: bill.netBilledKwh < derived.totalConsumed ? "accent-green" : "" }]
-      : []),
-    ...(hasFusionSolar
-      ? [{ label: "Samopotrošnja", value: derived.totalSelfConsumed.toFixed(1), subtitle: `kWh (${derived.selfConsumptionRate.toFixed(0)}% proizv.)`, colorClass: "accent-cyan" }]
-      : []),
-    ...(hasFusionSolar
-      ? [{ label: "Potrošnja kuće", value: derived.totalHousehold.toFixed(1), subtitle: "kWh ukupno", colorClass: "accent-purple" }]
-      : []),
-    ...(hasFusionSolar && derived.selfSufficiency > 0
-      ? [{ label: "Samodostatnost", value: derived.selfSufficiency.toFixed(0) + "%", subtitle: "solar pokriva", colorClass: "accent-green" }]
-      : []),
-    { label: "Vršna snaga", value: peakGenerationKw.toFixed(2), subtitle: peakSubtitle, colorClass: "" },
-    ...(hasConsumption && bill
-      ? [{ label: "Račun", value: bill.total.toFixed(2), subtitle: "€ s PDV", colorClass: "accent-purple" }]
-      : []),
-    ...(bill && bill.surplusCreditEur > 0
-      ? [{ label: "Otkup viška", value: bill.surplusCreditEur.toFixed(2), subtitle: `€ (${bill.surplusKwh.toFixed(0)} kWh)`, colorClass: "accent-green" }]
-      : []),
-    ...(savings > SAVINGS_DISPLAY_THRESHOLD
-      ? [{ label: "Ušteda", value: savings.toFixed(0), subtitle: "€/mj", colorClass: "accent-green" }]
-      : []),
-  ];
+  const previousSavings = previousSummary && hasPreviousConsumption ? previousSummary.savingsEur : null;
+  const previousBill = previousSummary && hasPreviousConsumption ? previousSummary.billTotalEur : null;
+  const previousSelfSufficiency = previousSummary && hasPreviousFusionSolar ? previousSummary.selfSufficiencyPercent : null;
+  const previousProduction = previousSummary && hasPreviousFusionSolar ? previousSummary.totalSolarProductionKwh : null;
+  const previousFeedIn = previousSummary ? previousSummary.totalFeedInKwh : null;
+  /* Neto obračun turns green when net billing (feed-in offsetting consumption) actually lowered the billed kWh */
+  const netBilledColor = netBilledKwh < derived.totalConsumed ? "accent-green" : "";
 
-  const getValueClasses = (colorClass: string) => {
-    const base = "font-mono text-xl font-bold leading-tight";
-    const color = VALUE_COLOR_MAP[colorClass] || "text-amber";
-    return `${base} ${color}`;
+  return {
+    savings: {
+      id: "savings",
+      label: "Ušteda",
+      isAvailable: hasBill,
+      value: savings.toFixed(0),
+      subtitle: "€/mj u odnosu na račun bez solara",
+      missingReason: MISSING_CONSUMPTION_REASON,
+      colorClass: "accent-green",
+      comparison: compareWith(savings, previousSavings, true, "eur"),
+    },
+    bill: {
+      id: "bill",
+      label: "Račun",
+      isAvailable: hasBill,
+      value: billTotal.toFixed(2),
+      subtitle: "€ s PDV",
+      missingReason: MISSING_CONSUMPTION_REASON,
+      colorClass: "accent-purple",
+      comparison: compareWith(billTotal, previousBill, false, "eur"),
+    },
+    selfSufficiency: {
+      id: "selfSufficiency",
+      label: "Samodostatnost",
+      isAvailable: hasFusionSolar,
+      value: derived.selfSufficiency.toFixed(0) + "%",
+      subtitle: "potrošnje kuće pokriva solar",
+      missingReason: MISSING_FUSION_SOLAR_REASON,
+      colorClass: "accent-green",
+      comparison: compareWith(derived.selfSufficiency, previousSelfSufficiency, true, "points"),
+    },
+    production: {
+      id: "production",
+      label: "Proizvodnja panela",
+      isAvailable: hasFusionSolar,
+      value: derived.totalSolarProduction.toFixed(1),
+      subtitle: "kWh (FusionSolar)",
+      missingReason: MISSING_FUSION_SOLAR_REASON,
+      colorClass: "accent-orange",
+      comparison: compareWith(derived.totalSolarProduction, previousProduction, true, "kwh"),
+    },
+    feedIn: {
+      id: "feedIn",
+      label: "Predano u mrežu",
+      isAvailable: true,
+      value: derived.totalFeedIn.toFixed(1),
+      subtitle: "kWh",
+      missingReason: "",
+      colorClass: "",
+      comparison: compareWith(derived.totalFeedIn, previousFeedIn, true, "kwh"),
+    },
+    consumed: {
+      id: "consumed",
+      label: "Preuzeto iz mreže",
+      isAvailable: hasConsumption,
+      value: derived.totalConsumed.toFixed(1),
+      subtitle: "kWh",
+      missingReason: MISSING_CONSUMPTION_REASON,
+      colorClass: "accent-blue",
+      comparison: null,
+    },
+    netBilled: {
+      id: "netBilled",
+      label: "Neto obračun",
+      isAvailable: hasBill,
+      value: netBilledKwh.toFixed(0),
+      subtitle: "kWh (za HEP račun)",
+      missingReason: MISSING_CONSUMPTION_REASON,
+      colorClass: netBilledColor,
+      comparison: null,
+    },
+    selfConsumed: {
+      id: "selfConsumed",
+      label: "Samopotrošnja",
+      isAvailable: hasFusionSolar,
+      value: derived.totalSelfConsumed.toFixed(1),
+      subtitle: `kWh (${derived.selfConsumptionRate.toFixed(0)}% proizv.)`,
+      missingReason: MISSING_FUSION_SOLAR_REASON,
+      colorClass: "accent-cyan",
+      comparison: null,
+    },
+    household: {
+      id: "household",
+      label: "Potrošnja kuće",
+      isAvailable: hasFusionSolar,
+      value: derived.totalHousehold.toFixed(1),
+      subtitle: "kWh ukupno",
+      missingReason: MISSING_FUSION_SOLAR_REASON,
+      colorClass: "accent-purple",
+      comparison: null,
+    },
+    peakPower: {
+      id: "peakPower",
+      label: "Vršna snaga",
+      isAvailable: currentDays > 0,
+      value: peakGenerationKw.toFixed(2),
+      subtitle: peakSubtitle,
+      missingReason: "nema dnevnih podataka",
+      colorClass: "",
+      comparison: null,
+    },
+    surplusCredit: {
+      // Otkup viška = HEP's payout for surplus energy fed into the grid beyond what net billing offsets
+      id: "surplusCredit",
+      label: "Otkup viška",
+      isAvailable: hasBill,
+      value: surplusCreditEur.toFixed(2),
+      subtitle: `€ (${surplusKwh.toFixed(0)} kWh)`,
+      missingReason: MISSING_CONSUMPTION_REASON,
+      colorClass: "accent-green",
+      comparison: null,
+    },
   };
+}
 
-  // Animate cards appearing one by one via React state
-  useEffect(() => {
-    setVisibleCount(0);
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let i = 0; i < cards.length; i++) {
-      timers.push(setTimeout(() => setVisibleCount(i + 1), i * CARD_ANIMATION_DELAY_MS));
-    }
-    return () => timers.forEach(clearTimeout);
-  }, [cards.length]);
+function pickHeroMetricIds(metrics: Record<MetricId, MetricDefinition>): MetricId[] {
+  const chosenIds: MetricId[] = [];
+  for (const slotPriorities of HERO_SLOT_PRIORITIES) {
+    const candidates = slotPriorities.filter((metricId) => !chosenIds.includes(metricId));
+    const firstAvailable = candidates.find((metricId) => metrics[metricId].isAvailable);
+    chosenIds.push(firstAvailable ?? candidates[0]);
+  }
+  return chosenIds;
+}
+
+function HeroMetricCard({ metric }: { metric: MetricDefinition }) {
+  const displayValue = metric.isAvailable ? metric.value : "—";
+  const subtitle = metric.isAvailable ? metric.subtitle : metric.missingReason;
+  const delta = metric.isAvailable && metric.comparison ? formatDelta(metric.comparison) : null;
+  // Reserve the delta line's height so cards with and without a comparison align
+  const deltaLine = delta
+    ? <div className={`font-mono text-xs mt-2 ${delta.toneClass}`} title={delta.description}>{delta.text} <span className="text-text-dim">vs. pret. mj.</span></div>
+    : <div className="font-mono text-xs mt-2 text-text-dim" aria-hidden="true">&nbsp;</div>;
 
   return (
-    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 mb-6">
-      {cards.map((card, index) => {
-        const isVisible = index < visibleCount;
-        return (
-          <div
-            key={index}
-            className={`metric-card ${card.colorClass} bg-surface-1 border border-border rounded-default px-4 py-4 opacity-0 translate-y-2 transition-all duration-300 ease-in-out${isVisible ? " opacity-100! translate-y-0!" : ""}`}
-          >
-            <div className="font-mono text-[0.6rem] uppercase tracking-widest text-text-dim mb-1.5">{card.label}</div>
-            <div className={getValueClasses(card.colorClass)}>{card.value}</div>
-            <div className="font-mono text-[0.65rem] text-text-dim mt-1.5">{card.subtitle}</div>
-          </div>
-        );
-      })}
+    <div className={`metric-card ${metric.colorClass} bg-surface-1 border border-border rounded-default px-5 py-5`}>
+      <div className="font-mono text-xs uppercase tracking-widest text-text-dim mb-2">{metric.label}</div>
+      <div className={`font-mono text-3xl font-bold leading-tight ${getValueColor(metric)}`}>{displayValue}</div>
+      <div className="font-mono text-xs text-text-dim mt-1">{subtitle}</div>
+      {deltaLine}
+    </div>
+  );
+}
+
+function SecondaryMetricCard({ metric }: { metric: MetricDefinition }) {
+  const displayValue = metric.isAvailable ? metric.value : "—";
+  const subtitle = metric.isAvailable ? metric.subtitle : metric.missingReason;
+
+  return (
+    <div className="bg-surface-1 border border-border rounded-default px-3 py-2.5">
+      <div className="font-mono text-xs uppercase tracking-wider text-text-dim truncate">{metric.label}</div>
+      <div className={`font-mono text-base font-bold leading-tight mt-1 ${getValueColor(metric)}`}>{displayValue}</div>
+      <div className="font-mono text-xs text-text-dim mt-0.5 truncate" title={subtitle}>{subtitle}</div>
+    </div>
+  );
+}
+
+export default function Cards(props: CardsProps) {
+  const previousMonth = usePreviousMonthSummary(props.selectedMonth, props.config, props.cacheRevision);
+  const metrics = buildMetrics(props, previousMonth);
+  const heroMetricIds = pickHeroMetricIds(metrics);
+  const secondaryMetricIds = SECONDARY_METRIC_ORDER.filter((metricId) => !heroMetricIds.includes(metricId));
+
+  return (
+    <div className="flex flex-col gap-3 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {heroMetricIds.map((metricId) => <HeroMetricCard key={metricId} metric={metrics[metricId]} />)}
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {secondaryMetricIds.map((metricId) => <SecondaryMetricCard key={metricId} metric={metrics[metricId]} />)}
+      </div>
     </div>
   );
 }

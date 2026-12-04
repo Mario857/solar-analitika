@@ -694,6 +694,9 @@ export default function Home() {
           billWithoutSolar={billWithoutSolar}
           hasFusionSolar={hasFusionSolar}
           hasConsumption={hasConsumption}
+          config={config}
+          selectedMonth={selectedMonth}
+          cacheRevision={cacheRevision}
         />
       </div>
       {forecastPanel}
@@ -813,7 +816,6 @@ export default function Home() {
   return (
     <div className="relative z-1 w-full max-w-[1100px] flex flex-col gap-4 px-4 pt-6 pb-16 sm:px-6 md:px-10 md:gap-6 md:pt-10 md:pb-20">
       <Header meter={config.meter} />
-      <Donate />
       <TabNav activeTab={activeTab} onTabChange={setActiveTab} />
 
       <div className={activeTab === "settings" ? "block" : "hidden"}>
@@ -865,6 +867,7 @@ export default function Home() {
           hasConsumption={hasConsumption}
         />
       </div>
+      <Donate />
     </div>
   );
 }
