@@ -62,7 +62,6 @@ import TabNav, { TAB_PANEL_ID } from "@/components/TabNav";
 import MonthNav from "@/components/MonthNav";
 import Cards from "@/components/Cards";
 import MainChart from "@/components/MainChart";
-import Insights from "@/components/Insights";
 import EnergyFlow from "@/components/EnergyFlow";
 import EnergyCharts from "@/components/EnergyCharts";
 import HourlyProfile from "@/components/HourlyProfile";
@@ -71,7 +70,7 @@ import DataTable from "@/components/DataTable";
 import LoadShiftInsights from "@/components/LoadShiftInsights";
 import RoiCalculator from "@/components/RoiCalculator";
 import YearlyOverview from "@/components/YearlyOverview";
-import ProductionForecast from "@/components/ProductionForecast";
+import HomeSummary from "@/components/HomeSummary";
 import Settings from "@/components/Settings";
 import Donate from "@/components/Donate";
 import ShareButton from "@/components/ShareButton";
@@ -920,12 +919,22 @@ export default function Home() {
     ? <SetupWizard initialConfig={config} loadProgress={setupLoadProgress} onComplete={handleSetupComplete} />
     : null;
 
-  const forecastPanel = forecast
-    ? <ProductionForecast forecast={forecast} hasFusionSolar={hasFusionSolar} />
-    : null;
-
   const monthDashboardContent = hasData && derived ? (
     <div>
+      <HomeSummary
+        sortedDays={sortedDays}
+        dailyData={dailyData}
+        derived={derived}
+        bill={bill}
+        billWithoutSolar={billWithoutSolar}
+        hasFusionSolar={hasFusionSolar}
+        hasConsumption={hasConsumption}
+        config={config}
+        selectedMonth={selectedMonth}
+        cacheRevision={cacheRevision}
+        forecast={forecast}
+        onOpenYearlyOverview={() => handleSelectView("yearly")}
+      />
       <div id="share-cards">
         <Cards
           sortedDays={sortedDays}
@@ -940,7 +949,6 @@ export default function Home() {
           cacheRevision={cacheRevision}
         />
       </div>
-      {forecastPanel}
       <div id="share-chart" className={sectionBox}>
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-mono text-xs font-semibold uppercase tracking-widest text-text-dim">Dnevni pregled — svi izvori</h3>
@@ -948,7 +956,6 @@ export default function Home() {
         </div>
         <MainChart sortedDays={sortedDays} dailyData={dailyData} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} />
       </div>
-      <Insights sortedDays={sortedDays} dailyData={dailyData} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} bill={bill} billWithoutSolar={billWithoutSolar} />
     </div>
   ) : null;
   /* The analyse button moved to the month bar, so an empty month needs its own hint */

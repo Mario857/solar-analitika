@@ -2,6 +2,7 @@
 
 import { DailyEnergyData, DerivedMonthlyData, BillBreakdown, Config, MonthSelection } from "@/lib/types";
 import { usePreviousMonthSummary, PreviousMonthSummary } from "@/lib/usePreviousMonthSummary";
+import { formatEurExact, formatKwhExact, formatNumberHr } from "@/lib/formatHr";
 
 interface CardsProps {
   sortedDays: string[];
@@ -23,7 +24,6 @@ type MetricId =
   | "production"
   | "feedIn"
   | "consumed"
-  | "netBilled"
   | "selfConsumed"
   | "household"
   | "peakPower"
@@ -52,6 +52,8 @@ interface MetricDefinition {
   missingReason: string;
   colorClass: string;
   comparison: MetricComparison | null;
+  /** One-line formula with this month's actual values, shown behind "kako je izračunato" */
+  explanation: string;
 }
 
 interface DeltaDisplay {
@@ -69,20 +71,24 @@ const HERO_SLOT_PRIORITIES: MetricId[][] = [
   ["bill", "production"],
   ["selfSufficiency", "feedIn", "peakPower"],
 ];
-/* Fixed order so the secondary grid keeps its shape no matter which metrics went to the hero row */
+/* Fixed order so the secondary grid keeps its shape no matter which metrics went to the hero row.
+   "peakPower" is deliberately absent: it only ever appears as the last-resort hero placeholder. */
 const SECONDARY_METRIC_ORDER: MetricId[] = [
   "production",
   "feedIn",
   "consumed",
-  "netBilled",
   "selfConsumed",
   "household",
-  "peakPower",
   "surplusCredit",
   "savings",
   "bill",
   "selfSufficiency",
 ];
+
+const SOURCE_HEP = "Izvor: HEP mjerenje.";
+const SOURCE_FUSION_SOLAR = "Izvor: FusionSolar.";
+const SOURCE_HEP_AND_FUSION_SOLAR = "Izvor: FusionSolar i HEP mjerenje.";
+const SOURCE_HEP_AND_PRICES = "Izvor: HEP mjerenje i vaše cijene.";
 
 const VALUE_COLOR_MAP: Record<string, string> = {
   "accent-blue": "text-blue",
@@ -167,6 +173,7 @@ function buildMetrics(
   const savings = bill && billWithoutSolar !== null ? billWithoutSolar - bill.effectiveCostEur : 0;
   const billTotal = bill?.total ?? 0;
   const netBilledKwh = bill?.netBilledKwh ?? 0;
+  const effectiveCostEur = bill?.effectiveCostEur ?? 0;
   const surplusCreditEur = bill?.surplusCreditEur ?? 0;
   const surplusKwh = bill?.surplusKwh ?? 0;
 
@@ -188,120 +195,132 @@ function buildMetrics(
   const previousSelfSufficiency = previousSummary && hasPreviousFusionSolar ? previousSummary.selfSufficiencyPercent : null;
   const previousProduction = previousSummary && hasPreviousFusionSolar ? previousSummary.totalSolarProductionKwh : null;
   const previousFeedIn = previousSummary ? previousSummary.totalFeedInKwh : null;
-  /* Neto obračun turns green when net billing (feed-in offsetting consumption) actually lowered the billed kWh */
-  const netBilledColor = netBilledKwh < derived.totalConsumed ? "accent-green" : "";
+
+  /* Explanations repeat the formula with this month's real numbers so every card can be checked by hand */
+  const dayCountLabel = `${currentDays} dana`;
+  const savingsExplanation = `Ušteda = račun bez solara (${formatEurExact(billWithoutSolar ?? 0)}) − stvarni trošak (${formatEurExact(effectiveCostEur)}). ${SOURCE_HEP_AND_PRICES}`;
+  /* Naknade = solidarity + renewable (OIE) surcharges + fixed monthly fees, grouped to keep the line short */
+  const surchargesEur = (bill?.solidarityCost ?? 0) + (bill?.renewableEnergyCost ?? 0) + (bill?.fixedCosts ?? 0);
+  const billExplanation = `Račun = energija (${formatEurExact(bill?.energyCost ?? 0)}) + mreža (${formatEurExact(bill?.networkCost ?? 0)}) + naknade (${formatEurExact(surchargesEur)}) + PDV (${formatEurExact(bill?.vatAmount ?? 0)}), obračunato na neto ${formatKwhExact(netBilledKwh)}. ${SOURCE_HEP_AND_PRICES}`;
+  const selfSufficiencyExplanation = `Samodostatnost = samopotrošnja (${formatKwhExact(derived.totalSelfConsumed)}) ÷ potrošnja kuće (${formatKwhExact(derived.totalHousehold)}). ${SOURCE_HEP_AND_FUSION_SOLAR}`;
+  const selfConsumedExplanation = `Samopotrošnja = proizvodnja (${formatKwhExact(derived.totalSolarProduction)}) − predano u mrežu (${formatKwhExact(derived.totalFeedIn)}), zbrojeno po danima. ${SOURCE_HEP_AND_FUSION_SOLAR}`;
+  const householdExplanation = `Potrošnja kuće = samopotrošnja (${formatKwhExact(derived.totalSelfConsumed)}) + preuzeto iz mreže (${formatKwhExact(derived.totalConsumed)}). ${SOURCE_HEP_AND_FUSION_SOLAR}`;
+  const surplusPricePerKwh = surplusKwh > 0 ? surplusCreditEur / surplusKwh : 0;
+  const surplusExplanation = surplusKwh > 0
+    ? `Otkup = višak predane energije (${formatKwhExact(surplusKwh)}) × ${formatNumberHr(surplusPricePerKwh, 4)} €/kWh, bez PDV-a. ${SOURCE_HEP_AND_PRICES}`
+    : `Otkup = višak predane energije × cijena energije; ovaj mjesec nema viška iznad potrošnje. ${SOURCE_HEP_AND_PRICES}`;
 
   return {
     savings: {
       id: "savings",
       label: "Ušteda",
       isAvailable: hasBill,
-      value: savings.toFixed(0),
+      value: formatNumberHr(savings, 0),
       subtitle: savingsSubtitle,
       missingReason: MISSING_CONSUMPTION_REASON,
       colorClass: "accent-green",
       comparison: compareWith(savings, previousSavings, true, "eur"),
+      explanation: savingsExplanation,
     },
     bill: {
       id: "bill",
       label: "Račun",
       isAvailable: hasBill,
-      value: billTotal.toFixed(2),
+      value: formatNumberHr(billTotal, 2),
       subtitle: billSubtitle,
       missingReason: MISSING_CONSUMPTION_REASON,
       colorClass: "accent-purple",
       comparison: compareWith(billTotal, previousBill, false, "eur"),
+      explanation: billExplanation,
     },
     selfSufficiency: {
       id: "selfSufficiency",
       label: "Samodostatnost",
       isAvailable: hasFusionSolar,
-      value: derived.selfSufficiency.toFixed(0) + "%",
+      value: formatNumberHr(derived.selfSufficiency, 0) + "%",
       subtitle: "potrošnje kuće pokriva solar",
       missingReason: MISSING_FUSION_SOLAR_REASON,
       colorClass: "accent-green",
       comparison: compareWith(derived.selfSufficiency, previousSelfSufficiency, true, "points"),
+      explanation: selfSufficiencyExplanation,
     },
     production: {
       id: "production",
       label: "Proizvodnja panela",
       isAvailable: hasFusionSolar,
-      value: derived.totalSolarProduction.toFixed(1),
+      value: formatNumberHr(derived.totalSolarProduction, 1),
       subtitle: "kWh (FusionSolar)",
       missingReason: MISSING_FUSION_SOLAR_REASON,
       colorClass: "accent-orange",
       comparison: compareWith(derived.totalSolarProduction, previousProduction, true, "kwh"),
+      explanation: `Zbroj dnevne proizvodnje panela za ${dayCountLabel}. ${SOURCE_FUSION_SOLAR}`,
     },
     feedIn: {
       id: "feedIn",
       label: "Predano u mrežu",
       isAvailable: true,
-      value: derived.totalFeedIn.toFixed(1),
+      value: formatNumberHr(derived.totalFeedIn, 1),
       subtitle: "kWh",
       missingReason: "",
       colorClass: "",
       comparison: compareWith(derived.totalFeedIn, previousFeedIn, true, "kwh"),
+      explanation: `Zbroj energije predane u mrežu za ${dayCountLabel}. ${SOURCE_HEP}`,
     },
     consumed: {
       id: "consumed",
       label: "Preuzeto iz mreže",
       isAvailable: hasConsumption,
-      value: derived.totalConsumed.toFixed(1),
+      value: formatNumberHr(derived.totalConsumed, 1),
       subtitle: "kWh",
       missingReason: MISSING_CONSUMPTION_REASON,
       colorClass: "accent-blue",
       comparison: null,
-    },
-    netBilled: {
-      id: "netBilled",
-      label: "Neto obračun",
-      isAvailable: hasBill,
-      value: netBilledKwh.toFixed(0),
-      subtitle: "kWh (za HEP račun)",
-      missingReason: MISSING_CONSUMPTION_REASON,
-      colorClass: netBilledColor,
-      comparison: null,
+      explanation: `Zbroj energije preuzete iz mreže za ${dayCountLabel}. ${SOURCE_HEP}`,
     },
     selfConsumed: {
       id: "selfConsumed",
       label: "Samopotrošnja",
       isAvailable: hasFusionSolar,
-      value: derived.totalSelfConsumed.toFixed(1),
-      subtitle: `kWh (${derived.selfConsumptionRate.toFixed(0)}% proizv.)`,
+      value: formatNumberHr(derived.totalSelfConsumed, 1),
+      subtitle: `kWh (${formatNumberHr(derived.selfConsumptionRate, 0)} % proizv.)`,
       missingReason: MISSING_FUSION_SOLAR_REASON,
       colorClass: "accent-cyan",
       comparison: null,
+      explanation: selfConsumedExplanation,
     },
     household: {
       id: "household",
       label: "Potrošnja kuće",
       isAvailable: hasFusionSolar,
-      value: derived.totalHousehold.toFixed(1),
+      value: formatNumberHr(derived.totalHousehold, 1),
       subtitle: "kWh ukupno",
       missingReason: MISSING_FUSION_SOLAR_REASON,
       colorClass: "accent-purple",
       comparison: null,
+      explanation: householdExplanation,
     },
     peakPower: {
       id: "peakPower",
       label: "Vršna snaga",
       isAvailable: currentDays > 0,
-      value: peakGenerationKw.toFixed(2),
+      value: formatNumberHr(peakGenerationKw, 2),
       subtitle: peakSubtitle,
       missingReason: "nema dnevnih podataka",
       colorClass: "",
       comparison: null,
+      explanation: `Najveća 15-minutna snaga predaje u mrežu u ${dayCountLabel}. ${SOURCE_HEP}`,
     },
     surplusCredit: {
       // Otkup viška = HEP's payout for surplus energy fed into the grid beyond what net billing offsets
       id: "surplusCredit",
       label: "Otkup viška",
       isAvailable: hasBill,
-      value: surplusCreditEur.toFixed(2),
-      subtitle: `€ (${surplusKwh.toFixed(0)} kWh)`,
+      value: formatNumberHr(surplusCreditEur, 2),
+      subtitle: `€ (${formatNumberHr(surplusKwh, 0)} kWh)`,
       missingReason: MISSING_CONSUMPTION_REASON,
       colorClass: "accent-green",
       comparison: null,
+      explanation: surplusExplanation,
     },
   };
 }
@@ -314,6 +333,20 @@ function pickHeroMetricIds(metrics: Record<MetricId, MetricDefinition>): MetricI
     chosenIds.push(firstAvailable ?? candidates[0]);
   }
   return chosenIds;
+}
+
+/**
+ * Native <details> keeps the formula one tap away without any state. Hidden while the
+ * metric is unavailable — a formula full of zeros would explain nothing.
+ */
+function MetricExplanation({ metric }: { metric: MetricDefinition }) {
+  if (!metric.isAvailable) return null;
+  return (
+    <details className="font-mono text-xs text-text-dim mt-2">
+      <summary className="cursor-pointer select-none">kako je izračunato</summary>
+      <p className="mt-1 leading-relaxed break-words">{metric.explanation}</p>
+    </details>
+  );
 }
 
 function HeroMetricCard({ metric }: { metric: MetricDefinition }) {
@@ -331,6 +364,7 @@ function HeroMetricCard({ metric }: { metric: MetricDefinition }) {
       <div className={`font-mono text-3xl font-bold leading-tight ${getValueColor(metric)}`}>{displayValue}</div>
       <div className="font-mono text-xs text-text-dim mt-1">{subtitle}</div>
       {deltaLine}
+      <MetricExplanation metric={metric} />
     </div>
   );
 }
@@ -344,6 +378,7 @@ function SecondaryMetricCard({ metric }: { metric: MetricDefinition }) {
       <div className="font-mono text-xs uppercase tracking-wider text-text-dim truncate">{metric.label}</div>
       <div className={`font-mono text-base font-bold leading-tight mt-1 ${getValueColor(metric)}`}>{displayValue}</div>
       <div className="font-mono text-xs text-text-dim mt-0.5 truncate" title={subtitle}>{subtitle}</div>
+      <MetricExplanation metric={metric} />
     </div>
   );
 }
@@ -359,7 +394,7 @@ export default function Cards(props: CardsProps) {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {heroMetricIds.map((metricId) => <HeroMetricCard key={metricId} metric={metrics[metricId]} />)}
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
         {secondaryMetricIds.map((metricId) => <SecondaryMetricCard key={metricId} metric={metrics[metricId]} />)}
       </div>
     </div>
