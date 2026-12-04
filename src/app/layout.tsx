@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Solar Analitika — HEP + FusionSolar",
-  description: "Solar energy dashboard for HEP and FusionSolar monitoring",
+  description: "Analitička ploča za praćenje solarne energije, HEP mjerenja i FusionSolar podataka",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
@@ -17,7 +17,9 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f0a420",
+  /* Same as --color-background so the browser/system bars continue the dark UI */
+  themeColor: "#060a0f",
+  colorScheme: "dark",
   viewportFit: "cover",
 };
 

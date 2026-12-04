@@ -1,6 +1,8 @@
-const CACHE_NAME = "solar-analitika-v1";
+const CACHE_NAME = "solar-analitika-v2";
 
-const PRECACHE_URLS = ["/", "/favicon.ico"];
+/* Every URL here must exist: cache.addAll rejects on a single 404 and the
+   service worker then never installs (the old "/favicon.ico" entry did exactly that). */
+const PRECACHE_URLS = ["/", "/icons/icon.svg", "/icons/icon-192x192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

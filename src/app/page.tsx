@@ -1356,7 +1356,7 @@ export default function Home() {
   ) : null;
 
   return (
-    <div className="relative z-1 w-full max-w-[1100px] flex flex-col gap-4 px-4 pt-6 pb-16 sm:px-6 md:px-10 md:gap-6 md:pt-10 md:pb-20">
+    <div className="app-shell relative z-1 w-full max-w-[1100px] flex flex-col gap-4 px-4 pt-6 pb-16 sm:px-6 md:px-10 md:gap-6 md:pt-10 md:pb-20">
       <Header meter={config.meter} isSettingsOpen={activeView.id === "settings"} onOpenSettings={handleOpenSettings} />
       <TabNav activeView={activeView.id} onSelectView={handleSelectView} />
       {monthBar}
