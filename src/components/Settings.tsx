@@ -50,6 +50,9 @@ const PANEL_AZIMUTH_OPTIONS: { label: string; azimuthDegrees: number }[] = [
   { label: "Sjever", azimuthDegrees: 180 },
 ];
 
+const EAST_WEST_OPTION_VALUE = "east-west";
+const EAST_FACE_AZIMUTH_DEGREES = -90;
+
 /** Empty or unparseable text means "not set" (null), never 0° — a flat panel is a real answer */
 function parsePanelTilt(text: string): number | null {
   if (text.trim() === "") return null;
@@ -125,6 +128,21 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
   const panelAzimuthOptions = PANEL_AZIMUTH_OPTIONS.map((option) => (
     <option key={option.azimuthDegrees} value={option.azimuthDegrees}>{option.label}</option>
   ));
+
+  const panelDirectionValue = localConfig.isPanelArrayEastWest
+    ? EAST_WEST_OPTION_VALUE
+    : String(localConfig.panelAzimuthDegrees ?? "");
+
+  /* East–west is two roof faces, not a compass direction, so it is stored as its
+     own flag; the azimuth then only records one of the two faces. */
+  const handlePanelDirectionChange = (optionValue: string) => {
+    const isEastWest = optionValue === EAST_WEST_OPTION_VALUE;
+    updateConfig((previous) => ({
+      ...previous,
+      isPanelArrayEastWest: isEastWest,
+      panelAzimuthDegrees: isEastWest ? EAST_FACE_AZIMUTH_DEGREES : parsePanelAzimuth(optionValue),
+    }));
+  };
 
   const updateTariffPrice = (key: NumericTariffKey, value: number) => {
     updateField(key, value);
@@ -411,12 +429,13 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
             <select
               id={fieldId("panel-azimuth")}
               className={INPUT_CLASSES}
-              value={localConfig.panelAzimuthDegrees ?? ""}
-              onChange={(event) => updateField("panelAzimuthDegrees", parsePanelAzimuth(event.target.value))}
+              value={panelDirectionValue}
+              onChange={(event) => handlePanelDirectionChange(event.target.value)}
               aria-describedby={fieldId("panel-azimuth-help")}
             >
               <option value="">Nije postavljeno</option>
               {panelAzimuthOptions}
+              <option value={EAST_WEST_OPTION_VALUE}>Istok–zapad (paneli na obje strane krova)</option>
             </select>
             <span id={fieldId("panel-azimuth-help")} className={HELP_TEXT_CLASSES}>Strana svijeta prema kojoj paneli gledaju — s nagibom omogućuje ocjenu učinkovitosti</span>
           </div>

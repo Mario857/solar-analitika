@@ -45,6 +45,7 @@ import {
   calculateSystemEfficiency,
   calculateExpectedProduction,
   resolvePanelOrientation,
+  averageTiltedIrradiance,
   isDegradationConclusive,
   calculateDegradation,
   calculateRoi,
@@ -89,6 +90,10 @@ import AiChat from "@/components/AiChat";
 import StatusLine from "@/components/StatusLine";
 import SyncIndicator from "@/components/SyncIndicator";
 import SetupWizard from "@/components/SetupWizard";
+
+/* Open-Meteo azimuth convention: 0 = south, −90 = east, 90 = west */
+const EAST_AZIMUTH_DEGREES = -90;
+const WEST_AZIMUTH_DEGREES = 90;
 
 /** How many months the month picker shows at once */
 const MONTH_WINDOW_SIZE = 6;
@@ -347,15 +352,22 @@ export default function Home() {
         /* Tilted irradiance is only requested once the user has entered how the
            panels are mounted; without it the route answers exactly as before. */
         const orientation = resolvePanelOrientation(config.panelTiltDegrees, config.panelAzimuthDegrees);
-        const orientationQuery = orientation
-          ? `&tilt=${orientation.tiltDegrees}&azimuth=${orientation.azimuthDegrees}`
-          : "";
-        const response = await fetch(
-          `/api/weather?latitude=${config.latitude}&longitude=${config.longitude}&start_date=${startDate}&end_date=${endDate}${orientationQuery}`
-        );
-        if (!response.ok || cancelled) return;
-        const data = await response.json();
-        if (cancelled || !data.hourly) return;
+        const baseUrl = `/api/weather?latitude=${config.latitude}&longitude=${config.longitude}&start_date=${startDate}&end_date=${endDate}`;
+        /* An east–west roof is two planes: fetch both faces and average them */
+        const isEastWestArray = orientation !== null && orientation.tiltDegrees > 0 && config.isPanelArrayEastWest;
+        const faceAzimuths = (() => {
+          if (orientation === null) return [];
+          if (isEastWestArray) return [EAST_AZIMUTH_DEGREES, WEST_AZIMUTH_DEGREES];
+          return [orientation.azimuthDegrees];
+        })();
+        const faceUrls = orientation === null
+          ? [baseUrl]
+          : faceAzimuths.map((azimuthDegrees) => `${baseUrl}&tilt=${orientation.tiltDegrees}&azimuth=${azimuthDegrees}`);
+        const responses = await Promise.all(faceUrls.map((faceUrl) => fetch(faceUrl)));
+        if (cancelled || responses.some((response) => !response.ok)) return;
+        const faces = await Promise.all(responses.map((response) => response.json()));
+        if (cancelled || faces.some((face) => !face.hourly)) return;
+        const data = faces.length === 2 ? averageTiltedIrradiance(faces[0], faces[1]) : faces[0];
 
         const dailyRadiation = aggregateHourlyRadiationToDaily(data);
 
@@ -377,7 +389,7 @@ export default function Home() {
 
     fetchWeather();
     return () => { cancelled = true; };
-  }, [hasData, selectedMonth, config.latitude, config.longitude, config.panelTiltDegrees, config.panelAzimuthDegrees]);
+  }, [hasData, selectedMonth, config.latitude, config.longitude, config.panelTiltDegrees, config.panelAzimuthDegrees, config.isPanelArrayEastWest]);
 
   /* Derive whole-history analyses from every cached month: panel degradation, and
      the measured monthly savings that anchor the ROI projection. Extrapolating ROI

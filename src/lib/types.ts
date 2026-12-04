@@ -200,6 +200,8 @@ export interface Config extends TariffPrices {
   panelTiltDegrees: number | null;
   /** Panel compass direction, Open-Meteo convention: 0 = south, −90 = east, 90 = west, ±180 = north; null until set */
   panelAzimuthDegrees: number | null;
+  /** Panels split evenly over an east and a west roof face, both at panelTiltDegrees */
+  isPanelArrayEastWest: boolean;
 }
 
 /** Fixed panel orientation — both angles known, ready to request tilted irradiance */

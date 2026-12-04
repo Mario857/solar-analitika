@@ -60,6 +60,7 @@ export const DEFAULTS: Config = {
      wrong efficiency verdict, so the app asks instead. */
   panelTiltDegrees: null,
   panelAzimuthDegrees: null,
+  isPanelArrayEastWest: false,
 };
 
 const STORAGE_KEY = "solar4";

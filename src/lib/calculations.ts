@@ -1350,6 +1350,31 @@ export interface HourlyRadiationResponse {
 }
 
 /**
+ * Irradiance seen by an array split evenly over two roof faces: the hour-by-hour
+ * mean of the two planes. An east–west roof produces a lower, wider daily curve
+ * than a south roof, so judging it against either single plane misreads it.
+ * An hour missing on either face stays missing.
+ */
+export function averageTiltedIrradiance(
+  firstFace: HourlyRadiationResponse,
+  secondFace: HourlyRadiationResponse
+): HourlyRadiationResponse {
+  const secondTiltedByTime = new Map<string, number | null>();
+  const secondTilted = secondFace.hourly.global_tilted_irradiance ?? [];
+  secondFace.hourly.time.forEach((time, index) => {
+    secondTiltedByTime.set(time, secondTilted[index] ?? null);
+  });
+  const firstTilted = firstFace.hourly.global_tilted_irradiance ?? [];
+  const averagedTilted = firstFace.hourly.time.map((time, index) => {
+    const firstValue = firstTilted[index] ?? null;
+    const secondValue = secondTiltedByTime.get(time) ?? null;
+    if (firstValue === null || secondValue === null) return null;
+    return (firstValue + secondValue) / 2;
+  });
+  return { hourly: { ...firstFace.hourly, global_tilted_irradiance: averagedTilted } };
+}
+
+/**
  * Parse Open-Meteo hourly response into daily irradiance totals.
  * Hourly values are the mean W/m² over the preceding hour, so their sum is Wh/m².
  */
