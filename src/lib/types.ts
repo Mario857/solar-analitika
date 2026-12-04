@@ -529,3 +529,17 @@ export interface HEPMeterRecord {
   Value: string;
   Status?: string;
 }
+
+/** What the first-run setup wizard collects: session-only logins plus the config to persist */
+export interface SetupWizardResult {
+  credentials: SessionCredentials;
+  config: Config;
+}
+
+/** Progress of the initial history download that runs right after setup */
+export interface SetupLoadProgress {
+  completedMonths: number;
+  totalMonths: number;
+  /** Human-readable month currently being fetched, e.g. "Lis 2026" */
+  currentMonthLabel: string;
+}

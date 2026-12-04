@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, FormEvent } from "react";
 import { Config, SessionCredentials, TariffPeriod } from "@/lib/types";
 import { DEFAULTS } from "@/lib/config";
 import DecimalInput from "@/components/DecimalInput";
@@ -40,6 +40,12 @@ const SAVE_STATUS_MESSAGES: Record<SaveStatus, string> = {
   pending: "Spremanje…",
   saved: "Spremljeno \u2713",
 };
+
+/* The credential <form>s exist so password managers offer to save and fill the
+   logins; a real submit (Enter key) would reload the SPA and wipe session state. */
+function preventFormSubmit(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault();
+}
 
 export default function Settings({ config, credentials, onSave, onReset, onCredentialsChange }: SettingsProps) {
   const idPrefix = useId();
@@ -192,21 +198,21 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
     <>
       <div className={SECTION_BOX_CLASSES}>
         <h3 className={SECTION_HEADING_CLASSES}>HEP Mjerenja</h3>
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-3">
+        <form className="grid gap-4 grid-cols-1 sm:grid-cols-3" onSubmit={preventFormSubmit}>
           <div className={FIELD_GROUP_CLASSES}>
             <label htmlFor={fieldId("hep-username")} className={LABEL_CLASSES}>Korisničko ime</label>
-            <input id={fieldId("hep-username")} className={inputClasses} type="text" value={credentials.hepUsername} onChange={(e) => updateCredential("hepUsername", e.target.value)} placeholder="mjerenje.hep.hr korisnik" autoComplete="off" />
+            <input id={fieldId("hep-username")} className={inputClasses} type="text" value={credentials.hepUsername} onChange={(e) => updateCredential("hepUsername", e.target.value)} placeholder="mjerenje.hep.hr korisnik" name="username" autoComplete="username" />
           </div>
           <div className={FIELD_GROUP_CLASSES}>
             <label htmlFor={fieldId("hep-password")} className={LABEL_CLASSES}>Lozinka</label>
-            <input id={fieldId("hep-password")} className={inputClasses} type="password" value={credentials.hepPassword} onChange={(e) => updateCredential("hepPassword", e.target.value)} placeholder="mjerenje.hep.hr lozinka" autoComplete="off" />
+            <input id={fieldId("hep-password")} className={inputClasses} type="password" value={credentials.hepPassword} onChange={(e) => updateCredential("hepPassword", e.target.value)} placeholder="mjerenje.hep.hr lozinka" name="password" autoComplete="current-password" />
           </div>
           <div className={FIELD_GROUP_CLASSES}>
             <label htmlFor={fieldId("meter")} className={LABEL_CLASSES}>Broj mjernog mjesta</label>
             <input id={fieldId("meter")} className={INPUT_CLASSES} type="text" value={localConfig.meter} onChange={(e) => updateField("meter", e.target.value)} aria-describedby={fieldId("meter-help")} />
             <span id={fieldId("meter-help")} className={HELP_TEXT_CLASSES}>Nalazi se na računu za struju i na mjerenje.hep.hr</span>
           </div>
-        </div>
+        </form>
         <p className={`${HELP_TEXT_CLASSES} mt-3`}>Korisničko ime i lozinka ne spremaju se — vrijede samo dok je kartica otvorena.</p>
         <details className="mt-3">
           <summary className={DETAILS_SUMMARY_CLASSES}>Ručni Bearer token (alternativa)</summary>
@@ -220,14 +226,14 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
 
       <div className={SECTION_BOX_CLASSES}>
         <h3 className={SECTION_HEADING_CLASSES}>FusionSolar (Huawei)</h3>
-        <div className="grid gap-4 grid-cols-1 sm:grid-cols-2">
+        <form className="grid gap-4 grid-cols-1 sm:grid-cols-2" onSubmit={preventFormSubmit}>
           <div className={FIELD_GROUP_CLASSES}>
             <label htmlFor={fieldId("fs-username")} className={LABEL_CLASSES}>Korisničko ime</label>
-            <input id={fieldId("fs-username")} className={inputClasses} type="text" value={credentials.fusionSolarUsername} onChange={(e) => updateCredential("fusionSolarUsername", e.target.value)} placeholder="FusionSolar email ili korisnik" autoComplete="off" />
+            <input id={fieldId("fs-username")} className={inputClasses} type="text" value={credentials.fusionSolarUsername} onChange={(e) => updateCredential("fusionSolarUsername", e.target.value)} placeholder="FusionSolar email ili korisnik" name="username" autoComplete="username" />
           </div>
           <div className={FIELD_GROUP_CLASSES}>
             <label htmlFor={fieldId("fs-password")} className={LABEL_CLASSES}>Lozinka</label>
-            <input id={fieldId("fs-password")} className={inputClasses} type="password" value={credentials.fusionSolarPassword} onChange={(e) => updateCredential("fusionSolarPassword", e.target.value)} placeholder="FusionSolar lozinka" autoComplete="off" />
+            <input id={fieldId("fs-password")} className={inputClasses} type="password" value={credentials.fusionSolarPassword} onChange={(e) => updateCredential("fusionSolarPassword", e.target.value)} placeholder="FusionSolar lozinka" name="password" autoComplete="current-password" />
           </div>
           <div className={FIELD_GROUP_CLASSES}>
             <label htmlFor={fieldId("fs-station")} className={LABEL_CLASSES}>Oznaka elektrane (Station DN)</label>
@@ -242,7 +248,7 @@ export default function Settings({ config, credentials, onSave, onReset, onCrede
             <input id={fieldId("fs-subdomain")} className={INPUT_CLASSES} type="text" value={localConfig.fusionSolarSubdomain} onChange={(e) => updateField("fusionSolarSubdomain", e.target.value)} placeholder="uni004eu5" aria-describedby={fieldId("fs-subdomain-help")} />
             <span id={fieldId("fs-subdomain-help")} className={HELP_TEXT_CLASSES}>Prvi dio adrese nakon prijave, npr. uni004eu5 iz uni004eu5.fusionsolar.huawei.com</span>
           </div>
-        </div>
+        </form>
         <details className="mt-3">
           <summary className={DETAILS_SUMMARY_CLASSES}>Ručni cookie (alternativa)</summary>
           <div className="mt-2 flex flex-col gap-2">

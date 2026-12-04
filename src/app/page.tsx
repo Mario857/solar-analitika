@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useState, useCallback, useEffect, useEffectEvent, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   Config,
   SessionCredentials,
@@ -13,6 +13,8 @@ import {
   DegradationAnalysis,
   MeasuredMonthSavings,
   WeatherDayRadiation,
+  SetupWizardResult,
+  SetupLoadProgress,
 } from "@/lib/types";
 import {
   saveConfig, resetConfig, resolveTariff,
@@ -80,9 +82,12 @@ import DegradationPanel from "@/components/DegradationPanel";
 import MonthComparison from "@/components/MonthComparison";
 import AiChat from "@/components/AiChat";
 import StatusLine from "@/components/StatusLine";
+import SetupWizard from "@/components/SetupWizard";
 
 /** How many months the month picker shows at once */
 const MONTH_WINDOW_SIZE = 6;
+/* A year of history is what the yearly overview, degradation and ROI panels need */
+const SETUP_HISTORY_MONTH_COUNT = 12;
 
 /** Everything the dashboard renders for one month — always replaced as a unit */
 interface MonthDataset {
@@ -92,6 +97,8 @@ interface MonthDataset {
   sortedDays: string[];
   hasConsumption: boolean;
   hasFusionSolar: boolean;
+  /** ISO timestamp of when this month was fetched from HEP, null when nothing is shown */
+  fetchedAt: string | null;
 }
 
 const EMPTY_DATASET: MonthDataset = {
@@ -101,6 +108,7 @@ const EMPTY_DATASET: MonthDataset = {
   sortedDays: [],
   hasConsumption: false,
   hasFusionSolar: false,
+  fetchedAt: null,
 };
 
 /** Local "YYYY-MM-DD" — toISOString would shift the date across the UTC boundary */
@@ -109,6 +117,36 @@ function toLocalDateKey(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+/** "podaci od 4.12. 18:30" — tells the user how old the numbers on screen are */
+function formatDataFreshness(isoTimestamp: string): string {
+  const fetchedDate = new Date(isoTimestamp);
+  const hours = String(fetchedDate.getHours()).padStart(2, "0");
+  const minutes = String(fetchedDate.getMinutes()).padStart(2, "0");
+  return `podaci od ${fetchedDate.getDate()}.${fetchedDate.getMonth() + 1}. ${hours}:${minutes}`;
+}
+
+function getCurrentMonthSelection(): MonthSelection {
+  const now = new Date();
+  return { month: now.getMonth() + 1, year: now.getFullYear() };
+}
+
+/** A cached HEP token that has not expired lets us fetch without asking for the password */
+function getValidCachedHepToken(): string {
+  const cachedTokens = loadCachedTokens();
+  const isTokenValid = cachedTokens.hepToken !== "" && cachedTokens.hepTokenExpiry > Date.now();
+  return isTokenValid ? cachedTokens.hepToken : "";
+}
+
+function buildSuccessStatusText(hasFusionSolar: boolean): string {
+  return `HEP ✓ ${hasFusionSolar ? "FusionSolar ✓" : "FS —"}`;
+}
+
+/* Rendering the setup wizard on the server would flash it for returning users,
+   whose config only exists in localStorage — so it waits for the client. */
+function subscribeToNothing(): () => void {
+  return () => {};
 }
 
 function getCurrentMonthIndex(): number {
@@ -159,6 +197,12 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(false);
   const [status, setStatus] = useState<StatusMessage>({ text: "Unesite tokene u Postavkama", cls: "" });
   const [isCached, setIsCached] = useState(false);
+  /* Month key being fetched automatically; compared to the selected month so a
+     superseded fetch cannot leave the spinner running on another month */
+  const [autoFetchMonthKey, setAutoFetchMonthKey] = useState<string | null>(null);
+  /* Non-null while the first-run wizard downloads the initial year of history */
+  const [setupLoadProgress, setSetupLoadProgress] = useState<SetupLoadProgress | null>(null);
+  const isClientRendered = useSyncExternalStore(subscribeToNothing, () => true, () => false);
 
   /* One state object rather than refs: the data and the day index that indexes it
      must swap together. Mutating a ref and reading it during render lets React
@@ -199,30 +243,10 @@ export default function Home() {
       sortedDays: cached.sortedDays,
       hasConsumption: cached.hasConsumption,
       hasFusionSolar: cached.hasFusionSolar,
+      fetchedAt: cached.cachedAt,
     });
     setIsCached(true);
   }
-
-  /* Auto-load from cache when selectedMonth changes */
-  useEffect(() => {
-    let cancelled = false;
-    async function loadFromCache() {
-      const monthKey = toMonthPrefix(selectedMonth);
-      const cached = await getCachedMonth(monthKey);
-      if (cancelled) return;
-      if (cached) {
-        applyCachedData(cached);
-        setStatus({ text: `Predmemorija (${cached.cachedAt.slice(0, 10)})`, cls: "cached" });
-      } else {
-        /* No cache for this month — clear stale data from previous month */
-        setDataset(EMPTY_DATASET);
-        setIsCached(false);
-        setStatus({ text: "Nema podataka — kliknite Analiziraj", cls: "" });
-      }
-    }
-    loadFromCache();
-    return () => { cancelled = true; };
-  }, [selectedMonth]);
 
   /* Fetch weather radiation data for the current month to compute forecast scale factors */
   useEffect(() => {
@@ -448,8 +472,83 @@ export default function Home() {
   }
 
   /** Login to HEP and return a fresh token, or null on failure */
-  async function loginHep(): Promise<string | null> {
-    const hasHepCredentials = credentials.hepUsername && credentials.hepPassword;
+  /* Fetch with the cached token only — never a password login, which needs the
+     user's session credentials and should stay an explicit action. An effect event
+     so the month effect sees the latest config without re-running when it changes. */
+  const fetchMonthWithCachedToken = useEffectEvent(async (month: MonthSelection): Promise<CachedMonthData | null> => {
+    const hepToken = getValidCachedHepToken();
+    if (!hepToken) return null;
+    const cachedTokens = loadCachedTokens();
+    const fsCookie = cachedTokens.fsCookieExpiry > Date.now() ? cachedTokens.fsCookie : config.fusionSolarCookie;
+    return fetchAndProcessMonth(month, hepToken, fsCookie, config);
+  });
+
+  /* Show the selected month from cache, and fetch it automatically when a valid
+     cached token exists: missing months are fetched outright, and the current
+     month (which grows every day) is shown from cache then refreshed behind it. */
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSelectedMonth() {
+      const monthKey = toMonthPrefix(selectedMonth);
+      const currentMonthKey = toMonthPrefix(getCurrentMonthSelection());
+      const cached = await getCachedMonth(monthKey);
+      if (cancelled) return;
+
+      /* "YYYY-MM" keys compare chronologically; HEP has nothing for future months */
+      const isFutureMonth = monthKey > currentMonthKey;
+      const canAutoFetch = !isFutureMonth && getValidCachedHepToken() !== "";
+      const shouldRefreshInBackground = cached !== null && monthKey === currentMonthKey;
+
+      if (cached) {
+        applyCachedData(cached);
+        setStatus({ text: "Predmemorija", cls: "cached" });
+      } else {
+        /* No cache for this month — clear stale data from previous month */
+        setDataset(EMPTY_DATASET);
+        setIsCached(false);
+      }
+
+      const shouldAutoFetch = canAutoFetch && (cached === null || shouldRefreshInBackground);
+      if (!shouldAutoFetch) {
+        setAutoFetchMonthKey(null);
+        if (!cached) setStatus({ text: "Nema podataka — kliknite Analiziraj", cls: "" });
+        return;
+      }
+
+      setAutoFetchMonthKey(monthKey);
+      const fetchingText = shouldRefreshInBackground ? "Predmemorija — osvježavanje..." : "Dohvaćanje podataka...";
+      setStatus({ text: fetchingText, cls: shouldRefreshInBackground ? "cached" : "" });
+
+      const fetched = await fetchMonthWithCachedToken(selectedMonth);
+      /* The fetch already wrote the cache, so other panels may use it even if the user moved on */
+      if (fetched) setCacheRevision((previous) => previous + 1);
+      if (cancelled) return;
+      setAutoFetchMonthKey(null);
+
+      if (fetched) {
+        applyCachedData(fetched);
+        setIsCached(false);
+        const fusionSolarWarning = fetched.hasFusionSolar ? null : lastFusionSolarFailureRef.current;
+        setStatus({ text: buildSuccessStatusText(fetched.hasFusionSolar), cls: "ok", warning: fusionSolarWarning });
+        return;
+      }
+      if (shouldRefreshInBackground) {
+        /* Cached data is still on screen — a failed refresh only needs a quiet note */
+        setStatus({ text: "Predmemorija — osvježavanje nije uspjelo", cls: "cached" });
+        return;
+      }
+      const monthLabel = `${MONTH_NAMES[selectedMonth.month]} ${selectedMonth.year}`;
+      setStatus(toErrorStatus(lastHepFailureRef.current ?? describeNoDataForMonth(monthLabel)));
+    }
+    loadSelectedMonth();
+    return () => { cancelled = true; };
+  }, [selectedMonth]);
+
+  /** Login to HEP and return a fresh token, or null on failure.
+      The setup wizard passes its credentials directly — state set in the same
+      handler is not visible to this render's closure yet. */
+  async function loginHep(sessionCredentials: SessionCredentials = credentials): Promise<string | null> {
+    const hasHepCredentials = sessionCredentials.hepUsername && sessionCredentials.hepPassword;
     if (!hasHepCredentials) return null;
 
     setStatus({ text: "HEP prijava...", cls: "" });
@@ -458,15 +557,16 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          username: credentials.hepUsername,
-          password: credentials.hepPassword,
+          username: sessionCredentials.hepUsername,
+          password: sessionCredentials.hepPassword,
         }),
       });
       const loginResult = await loginResponse.json();
       if (loginResult.success && loginResult.token) {
         saveCachedHepToken(loginResult.token);
-        /* Persist token in config so it's visible in Settings */
-        saveConfig({ ...config, token: loginResult.token });
+        /* Persist token in config so it's visible in Settings. Read the store, not
+           this render's config, so a config saved moments ago is not overwritten. */
+        saveConfig({ ...getConfigSnapshot(), token: loginResult.token });
         lastHepFailureRef.current = null;
         return loginResult.token;
       }
@@ -484,9 +584,10 @@ export default function Home() {
   }
 
   /** Login to FusionSolar and return a fresh cookie, or null on failure */
-  async function loginFusionSolar(): Promise<string | null> {
-    const hasAutoLoginCredentials = credentials.fusionSolarUsername && credentials.fusionSolarPassword;
-    if (!hasAutoLoginCredentials || !config.fusionSolarStation) return null;
+  async function loginFusionSolar(sessionCredentials: SessionCredentials = credentials): Promise<string | null> {
+    const latestConfig = getConfigSnapshot();
+    const hasAutoLoginCredentials = sessionCredentials.fusionSolarUsername && sessionCredentials.fusionSolarPassword;
+    if (!hasAutoLoginCredentials || !latestConfig.fusionSolarStation) return null;
 
     setStatus({ text: "FusionSolar prijava...", cls: "" });
     try {
@@ -494,16 +595,16 @@ export default function Home() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          username: credentials.fusionSolarUsername,
-          password: credentials.fusionSolarPassword,
-          subdomain: config.fusionSolarSubdomain,
+          username: sessionCredentials.fusionSolarUsername,
+          password: sessionCredentials.fusionSolarPassword,
+          subdomain: latestConfig.fusionSolarSubdomain,
         }),
       });
       const loginResult = await loginResponse.json();
       if (loginResult.success && loginResult.cookie) {
         saveCachedFsCookie(loginResult.cookie);
         /* Persist cookie in config so it's visible in Settings */
-        saveConfig({ ...config, fusionSolarCookie: loginResult.cookie });
+        saveConfig({ ...getConfigSnapshot(), fusionSolarCookie: loginResult.cookie });
         lastFusionSolarFailureRef.current = null;
         return loginResult.cookie;
       }
@@ -688,6 +789,54 @@ export default function Home() {
     return "no-data";
   }
 
+  /**
+   * First-run wizard finished: persist config, log in with the entered credentials,
+   * then download the last 12 months (newest first, so the dashboard fills quickly).
+   * Resolves to an error message for the wizard to show, or null on success.
+   */
+  async function handleSetupComplete(result: SetupWizardResult): Promise<string | null> {
+    saveConfig(result.config);
+    setIsLoading(true);
+
+    const hepToken = await loginHep(result.credentials);
+    if (!hepToken) {
+      setIsLoading(false);
+      return lastHepFailureRef.current?.message ?? "HEP prijava nije uspjela";
+    }
+    /* Progress first, credentials second: the wizard hides once credentials exist
+       unless progress is showing, and on a failed login it must stay with its error */
+    setSetupLoadProgress({ completedMonths: 0, totalMonths: SETUP_HISTORY_MONTH_COUNT, currentMonthLabel: "prijava" });
+    setCredentials(result.credentials);
+    const fsCookie = (await loginFusionSolar(result.credentials)) ?? "";
+    activeHepTokenRef.current = hepToken;
+    activeFsCookieRef.current = fsCookie;
+
+    const currentMonth = getCurrentMonthSelection();
+    let loadedMonthCount = 0;
+    for (let monthsBack = 0; monthsBack < SETUP_HISTORY_MONTH_COUNT; monthsBack++) {
+      const monthDate = new Date(currentMonth.year, currentMonth.month - 1 - monthsBack, 1);
+      const month: MonthSelection = { month: monthDate.getMonth() + 1, year: monthDate.getFullYear() };
+      const monthLabel = `${MONTH_NAMES[month.month]} ${month.year}`;
+      setSetupLoadProgress({ completedMonths: monthsBack, totalMonths: SETUP_HISTORY_MONTH_COUNT, currentMonthLabel: monthLabel });
+      setStatus({ text: `Učitavanje ${monthsBack + 1}/${SETUP_HISTORY_MONTH_COUNT} — ${monthLabel}`, cls: "" });
+      /* The store, not this render's config: it was saved a few lines above */
+      const fetched = await fetchAndProcessMonth(month, hepToken, fsCookie, getConfigSnapshot());
+      if (fetched) loadedMonthCount++;
+    }
+
+    setSetupLoadProgress(null);
+    setCacheRevision((previous) => previous + 1);
+    setIsLoading(false);
+
+    const selectedMonthData = await getCachedMonth(toMonthPrefix(selectedMonth));
+    if (selectedMonthData) {
+      applyCachedData(selectedMonthData);
+      setIsCached(false);
+    }
+    setStatus({ text: `Učitano ${loadedMonthCount}/${SETUP_HISTORY_MONTH_COUNT} mjeseci`, cls: "ok" });
+    return null;
+  }
+
   const derived = hasData
     ? calculateDerivedMetrics(sortedDays, dailyData, fusionSolarDaily, hasFusionSolar)
     : null;
@@ -728,12 +877,23 @@ export default function Home() {
   const noteText = "font-mono text-xs text-text-dim leading-normal mt-3";
 
   const analyzeButtonLabel = isCached ? "OSVJEŽI" : "ANALIZIRAJ";
+  const isAutoFetchingSelectedMonth = autoFetchMonthKey === monthKey;
+  const isBusy = isLoading || isAutoFetchingSelectedMonth;
+  const dataFreshnessLabel = dataset.fetchedAt ? formatDataFreshness(dataset.fetchedAt) : "";
+
+  /* New users (no saved token, no session login, nothing cached for this month)
+     get a guided setup instead of an empty dashboard */
+  const needsSetup = isClientRendered && !config.token && !credentials.hepUsername && !hasData;
+  const isSetupWizardVisible = needsSetup || setupLoadProgress !== null;
+  const setupWizard = isSetupWizardVisible
+    ? <SetupWizard initialConfig={config} loadProgress={setupLoadProgress} onComplete={handleSetupComplete} />
+    : null;
 
   const forecastPanel = forecast
     ? <ProductionForecast forecast={forecast} hasFusionSolar={hasFusionSolar} />
     : null;
 
-  const dashboardContent = hasData && derived ? (
+  const monthDashboardContent = hasData && derived ? (
     <div>
       <div id="share-cards">
         <Cards
@@ -760,6 +920,14 @@ export default function Home() {
       <Insights sortedDays={sortedDays} dailyData={dailyData} derived={derived} hasFusionSolar={hasFusionSolar} hasConsumption={hasConsumption} bill={bill} billWithoutSolar={billWithoutSolar} />
     </div>
   ) : null;
+  /* The analyse button moved to the month bar, so an empty month needs its own hint */
+  const emptyDashboardContent = (
+    <div className={sectionBox}>
+      <h3 className={sectionHeading}>Nadzorna ploča</h3>
+      <p className={noteText}>Za ovaj mjesec još nema podataka. Kliknite Analiziraj iznad.</p>
+    </div>
+  );
+  const dashboardContent = setupWizard ?? monthDashboardContent ?? emptyDashboardContent;
 
   const systemEfficiencyPanel = systemEfficiency
     ? <SystemEfficiencyPanel efficiency={systemEfficiency} installedKwp={config.installedKwp} />
@@ -874,16 +1042,17 @@ export default function Home() {
         <button
           className="bg-amber text-background border-none rounded-sm px-6 py-2.5 font-body text-sm font-bold cursor-pointer transition-all duration-150 whitespace-nowrap hover:bg-[#f5b030] hover:-translate-y-px active:translate-y-0 disabled:opacity-35 disabled:cursor-wait disabled:translate-y-0"
           onClick={handleAnalyze}
-          disabled={isLoading}
+          disabled={isBusy}
         >
           {analyzeButtonLabel}
         </button>
         <StatusLine
           status={status}
-          isLoading={isLoading}
+          isLoading={isBusy}
           onOpenSettings={handleOpenSettings}
           onRetry={handleAnalyze}
         />
+        <span className="font-mono text-xs text-text-dim">{dataFreshnessLabel}</span>
       </div>
     </div>
   ) : null;
