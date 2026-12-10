@@ -216,6 +216,23 @@ export default function HourlyProfile({ sortedDays, hourlyData, derived, hasFusi
     ? describeCell(selectedDateKey, selectedCell.hour)
     : "Prijeđite mišem ili dodirnite polje za vrijednost; na tipkovnici koristite strelice.";
 
+  /* Columns are laid out for the whole calendar month, not just the days that have
+     data: early in a month a handful of 1fr columns would otherwise stretch into
+     giant squares and push the readout far below the fold. */
+  const firstDateKey = sortedDays[0];
+  const daysInMonth = firstDateKey
+    ? new Date(Number(firstDateKey.slice(0, 4)), Number(firstDateKey.slice(5, 7)), 0).getDate()
+    : sortedDays.length;
+  const heatmapColumnCount = Math.max(daysInMonth, sortedDays.length);
+
+  /* Empty cells for the days without data yet, so every grid row stays the same length */
+  const emptyDayCount = heatmapColumnCount - sortedDays.length;
+  function renderEmptyDayCells(rowKey: string) {
+    return Array.from({ length: emptyDayCount }, (_, emptyIndex) => (
+      <div key={`empty-${rowKey}-${emptyIndex}`} aria-hidden="true" />
+    ));
+  }
+
   const dayHeaderCells = sortedDays.map((day) => (
     <div key={day} className={axisLabel}>{day.slice(8)}</div>
   ));
@@ -245,6 +262,7 @@ export default function HourlyProfile({ sortedDays, hourlyData, derived, hasFusi
     return [
       <div key={`label-${hour}`} className={axisLabel}>{String(hour).padStart(2, "0")}</div>,
       ...rowCells,
+      ...renderEmptyDayCells(String(hour)),
     ];
   });
 
@@ -259,12 +277,13 @@ export default function HourlyProfile({ sortedDays, hourlyData, derived, hasFusi
             tabIndex={0}
             aria-label="Toplinska karta: prosječna snaga predaje u mrežu po satu (retci) i danu (stupci). Strelicama birate polje."
             className="grid gap-[2px] min-w-fit p-0.5 focus-visible:outline-2 focus-visible:outline-amber focus-visible:outline-offset-2"
-            style={{ gridTemplateColumns: `30px repeat(${sortedDays.length}, 1fr)` }}
+            style={{ gridTemplateColumns: `30px repeat(${heatmapColumnCount}, 1fr)` }}
             onKeyDown={handleHeatmapKeyDown}
             onFocus={handleHeatmapFocus}
           >
             <div className={axisLabel} />
             {dayHeaderCells}
+            {renderEmptyDayCells("header")}
             {heatmapRows}
           </div>
         </div>
