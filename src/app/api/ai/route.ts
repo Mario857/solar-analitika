@@ -5,8 +5,16 @@ const OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions";
 interface AiProxyRequestBody {
   apiKey?: string;
   model?: string;
-  messages?: { role: string; content: string }[];
+  /* Content is a plain string, or OpenRouter content parts when a PDF is attached.
+     It is forwarded untouched, so it is not narrowed further here. */
+  messages?: { role: string; content: unknown }[];
+  /** True when a message carries a PDF, which needs OpenRouter's file parser */
+  hasPdfAttachment?: boolean;
 }
+
+/* "cloudflare-ai" is OpenRouter's free PDF-to-text engine. HEP invoices are text PDFs,
+   so the paid OCR engine would add cost without reading them any better. */
+const PDF_PARSER_PLUGINS = [{ id: "file-parser", pdf: { engine: "cloudflare-ai" } }];
 
 /**
  * Proxy chat requests to OpenRouter so the API key never appears in
@@ -16,7 +24,7 @@ interface AiProxyRequestBody {
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as AiProxyRequestBody;
-    const { apiKey, model, messages } = body;
+    const { apiKey, model, messages, hasPdfAttachment } = body;
 
     if (!apiKey) {
       return NextResponse.json({ error: "Missing 'apiKey'" }, { status: 400 });
@@ -34,7 +42,12 @@ export async function POST(request: NextRequest) {
         "HTTP-Referer": "https://solar-analitika.vercel.app",
         "X-Title": "Solar Analitika",
       },
-      body: JSON.stringify({ model, messages, stream: true }),
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: true,
+        ...(hasPdfAttachment ? { plugins: PDF_PARSER_PLUGINS } : {}),
+      }),
     });
 
     if (!upstreamResponse.ok) {

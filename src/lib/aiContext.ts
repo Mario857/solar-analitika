@@ -4,6 +4,7 @@ import {
   DerivedMonthlyData,
   LoadShiftAnalysis,
   MonthSummary,
+  TariffComparison,
   TariffPrices,
 } from "@/lib/types";
 
@@ -17,6 +18,8 @@ export interface AiContextData {
   billWithoutSolar: number | null;
   tariff: TariffPrices;
   loadShift: LoadShiftAnalysis | null;
+  /** Single vs dual tariff bills for the selected month, when consumption data exists */
+  tariffComparison: TariffComparison | null;
   /** Summaries of all months available in the local cache */
   monthSummaries: MonthSummary[];
   hasFusionSolar: boolean;
@@ -34,8 +37,11 @@ function buildTariffSection(tariff: TariffPrices): string {
     ? `energy price (JT): ${tariff.energyPriceSingleTariff} EUR/kWh; distribution: ${tariff.distributionSingleTariff} EUR/kWh; transmission: ${tariff.transmissionSingleTariff} EUR/kWh`
     : `energy price VT: ${tariff.energyPriceHighTariff} EUR/kWh, NT: ${tariff.energyPriceLowTariff} EUR/kWh; distribution VT: ${tariff.distributionHighTariff}, NT: ${tariff.distributionLowTariff} EUR/kWh; transmission VT: ${tariff.transmissionHighTariff}, NT: ${tariff.transmissionLowTariff} EUR/kWh`;
 
+  const billingModelLabel = tariff.billingModel === "netBilling" ? "net billing (neto obracun)" : "net metering (neto mjerenje)";
+
   return [
     `Tariff model: ${isSingleTariff ? "single (jednotarifni, JT)" : "dual (dvotarifni, VT/NT)"}`,
+    `Billing model: ${billingModelLabel}; buy-back price of delivered energy: ${round(tariff.surplusPriceFactor * 100, 1)} % of the energy price, no VAT`,
     energyPrices,
     `supply fee: ${tariff.supplyFee} EUR/month; metering fee: ${tariff.meteringFee} EUR/month`,
     `solidarity surcharge: ${tariff.solidarityRate} EUR/kWh (discount active: ${tariff.solidarityDiscount}); OIE renewable surcharge: ${tariff.renewableEnergyRate} EUR/kWh; VAT: ${tariff.vatRate * 100}%`,
@@ -138,6 +144,53 @@ function buildMonthSummariesSection(summaries: MonthSummary[]): string {
   return [header, ...rows].join("\n");
 }
 
+function buildTariffComparisonSection(comparison: TariffComparison): string {
+  return [
+    `single tariff (Plavi, JT): invoice ${round(comparison.singleTariffBill.total)} EUR, effective cost after buy-back credit ${round(comparison.singleTariffBill.effectiveCostEur)} EUR, without solar ${round(comparison.singleTariffBillWithoutSolar)} EUR`,
+    `dual tariff (Bijeli, VT/NT): invoice ${round(comparison.dualTariffBill.total)} EUR, effective cost after buy-back credit ${round(comparison.dualTariffBill.effectiveCostEur)} EUR, without solar ${round(comparison.dualTariffBillWithoutSolar)} EUR`,
+    `cheaper with solar this month: ${comparison.cheaperWithSolar === "single" ? "single (Plavi)" : "dual (Bijeli)"} by ${round(comparison.savingsDifference)} EUR`,
+    "This is one month only; the tariff model can be changed at most once every 12 months, so a recommendation needs the whole year.",
+  ].join("\n");
+}
+
+/**
+ * Fed-in vs taken energy for the calendar year of the selected month. The supplier
+ * runs this check every January, so the running balance is worth watching.
+ */
+function buildYearBalanceSection(summaries: MonthSummary[], monthKey: string): string | null {
+  const year = monthKey.slice(0, 4);
+  const yearSummaries = summaries.filter((summary) => summary.monthKey.startsWith(year));
+  if (yearSummaries.length === 0) return null;
+
+  let feedInKwh = 0;
+  let consumedKwh = 0;
+  for (const summary of yearSummaries) {
+    feedInKwh += summary.totalFeedInKwh;
+    consumedKwh += summary.totalConsumedKwh;
+  }
+  const loadedMonths = yearSummaries.map((summary) => summary.monthKey.slice(5)).join(", ");
+  return [
+    `loaded months of ${year}: ${loadedMonths} (${yearSummaries.length} of 12 — the balance is incomplete if months are missing)`,
+    `delivered to grid: ${round(feedInKwh)} kWh; taken from grid: ${round(consumedKwh)} kWh; delivered minus taken: ${round(feedInKwh - consumedKwh)} kWh`,
+  ].join("\n");
+}
+
+const BILLING_RULES_SECTION = `## Croatian billing rules to know (HEP Opskrba, household)
+- Net metering buy-back: HEP Opskrba's supplier terms (valid from 10 Oct 2025) pay the monthly surplus at 80 % of the energy price of the same tariff band, without network fees, OIE or VAT. It is booked as an overpayment (preplata) that reduces later invoices; it is not an invoice line.
+- The amount to pay on the payment slip can be lower than the invoice total because an existing overpayment is deducted. Compare invoice totals, not the payment slip.
+- Annual check: by 31 January the supplier compares energy delivered and taken over the previous calendar year and notifies the customer by 28 February if more was delivered than taken. Staying on net metering depends on the conditions of ZOIE article 51, so a year that ends with more delivered than taken is worth flagging to the user. Do not state what the legal consequence is; tell them to check with HEP.
+- Price cap threshold: a government decree (NN 101/2026) fixes the household energy price only up to 3,000 kWh per six-month period; above it the energy price is 35 % higher. The app does NOT model this, and how the threshold counts energy for net-metering customers is unconfirmed. Mention it when the user's six-month consumption approaches 3,000 kWh, as a caveat rather than a calculated figure.
+- HEP bills whole kWh while the app uses exact meter values, so differences of a few cents per line are rounding, not errors.`;
+
+const INVOICE_CHECK_SECTION = `## When the user attaches an invoice (PDF)
+The user wants to know whether the app's calculation matches the invoice and, if not, why.
+1. Read the billing period from the invoice. The detailed bill below is for the SELECTED month only. If the invoice is for another month, compare what you can against that month's row in the summaries and tell the user to select that month and attach the invoice again for a line-by-line check.
+2. Compare, in this order: energy taken, energy delivered and billed kWh; every unit price on the invoice against the active tariff prices below; fixed fees; VAT base, VAT and invoice total.
+3. For every difference give both numbers and the EUR effect. When a unit price differs, name the settings field to change, using its Croatian label under Postavke > "Napredno - cijene, otkup, naknade i povijest cijena": "Cijena energije (JT)", "Cijena energije VT", "Cijena energije NT", "Opskrbna naknada", "Distribucija (JT)", "Distribucija VT", "Distribucija NT", "Prijenos (JT)", "Prijenos VT", "Prijenos NT", "Naknada za mjernu uslugu", "Solidarna naknada", "OIE naknada", "PDV stopa", "Otkupna cijena predane energije (% cijene energije)". If the price changed from a certain date, suggest adding a price period there instead of overwriting, so earlier months keep the old price.
+4. If kWh differ by more than rounding, say so plainly: that points at meter data (a missing day, or a different billing period) rather than at prices.
+5. Finish with one line: what the app's total would be after the suggested changes, if you can compute it.
+Never repeat personal data from the invoice (name, address, OIB, customer or account numbers) in your answer.`;
+
 /**
  * Build the system prompt that gives the model the user's full solar dataset.
  * Data is serialized as compact CSV blocks to keep token usage low.
@@ -155,6 +208,8 @@ Rules for answering:
 - Round money to 2 decimals (EUR) and energy to 1-2 decimals (kWh).
 - If the question needs data that is not present below (e.g. a month that is not cached, or per-15-minute readings), say so explicitly instead of guessing.
 - Use plain text only: no markdown headers or tables. Use simple lists and short paragraphs.`,
+    BILLING_RULES_SECTION,
+    INVOICE_CHECK_SECTION,
   ];
 
   sections.push(`## System configuration
@@ -192,6 +247,17 @@ ${buildBillSection(context.bill, context.billWithoutSolar)}`);
   if (context.loadShift) {
     sections.push(`## Load shifting analysis for ${context.monthKey}
 ${buildLoadShiftSection(context.loadShift)}`);
+  }
+
+  if (context.tariffComparison) {
+    sections.push(`## Single vs dual tariff for ${context.monthKey}
+${buildTariffComparisonSection(context.tariffComparison)}`);
+  }
+
+  const yearBalanceSection = buildYearBalanceSection(context.monthSummaries, context.monthKey);
+  if (yearBalanceSection) {
+    sections.push(`## Delivered vs taken in ${context.monthKey.slice(0, 4)} (annual net-metering check)
+${yearBalanceSection}`);
   }
 
   if (context.monthSummaries.length > 0) {

@@ -1525,6 +1525,7 @@ export default function Home() {
             billWithoutSolar={billWithoutSolar}
             tariff={activeTariff}
             loadShift={loadShiftAnalysis}
+            tariffComparison={tariffComparison}
             hasFusionSolar={hasFusionSolar}
             hasConsumption={hasConsumption}
           />

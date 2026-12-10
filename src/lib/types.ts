@@ -214,6 +214,15 @@ export interface PanelOrientation {
 export interface AiChatMessage {
   role: "user" | "assistant";
   content: string;
+  /** A PDF the user attached to this message (e.g. a HEP invoice to check against the app) */
+  attachment?: AiChatAttachment;
+}
+
+/** A file attached to a chat message; kept in memory only, never persisted */
+export interface AiChatAttachment {
+  fileName: string;
+  /** The file as a base64 data URL — the form OpenRouter accepts for PDF input */
+  dataUrl: string;
 }
 
 /** Session-only credentials — never persisted to localStorage */
