@@ -383,16 +383,16 @@ export function doesSelfConsumptionReduceBill(tariff: TariffPrices): boolean {
  * energy, network, solidarity AND renewable (OIE) — must use the same netted base,
  * otherwise the surcharges get billed on kWh the energy line never saw.
  * The surplus is paid at energy price × `surplusPriceFactor`; the validated invoice
- * corresponds to a factor of 1.
+ * corresponds to a factor of 0.8 (HEP Opskrba pays 80 % of the energy price).
  *
  *   Worked example (the validated invoice; single tariff, solidarity discounted):
  *     import 601.904 kWh, export 701.97 kWh
- *     energy 0.073059, distribution 0.037608, transmission 0.014716, OIE 0.013239 €/kWh
- *     fixed 0.982 + 1.983 €, VAT 13 %, surplusPriceFactor 1
+ *     energy 0.091324, distribution 0.037608, transmission 0.014716, OIE 0.013239 €/kWh
+ *     fixed 0.982 + 1.983 €, VAT 13 %, surplusPriceFactor 0.8
  *     billed kWh = max(601.904 − 701.97, 0) = 0  → all per-kWh items are 0 €
  *     subtotal   = 2.965 €,  VAT = 0.38545 €,  total = 3.35 €
  *     surplus    = 701.97 − 601.904 = 100.066 kWh
- *     credit     = 100.066 × 0.073059 × 1 = 7.31 €
+ *     credit     = 100.066 × 0.091324 × 0.8 = 7.31 €
  *     effective  = 3.35 − 7.31 = −3.96 €
  *
  * NET BILLING ("neto obračun" — households connected from 1 Jan 2026)
@@ -405,7 +405,8 @@ export function doesSelfConsumptionReduceBill(tariff: TariffPrices): boolean {
  * figure the user copies from their contract; the credit is assumed to carry no VAT
  * and to be settled outside the invoice, like the net-metering otkup.
  *
- *   Worked example (same flows and prices, surplusPriceFactor 0.9):
+ *   Worked example (same flows and network prices, an illustrative energy price of
+ *   0.073059 €/kWh, surplusPriceFactor 0.9):
  *     billed kWh = 601.904 (all imported energy)
  *     energy     = 601.904 × 0.073059             = 43.9745 €
  *     network    = 601.904 × (0.037608 + 0.014716) = 31.4940 €
@@ -475,8 +476,7 @@ export function calculateBillFromFlows(flows: GridFlows, tariff: TariffPrices): 
       flows.exportHighTariffKwh * tariff.energyPriceHighTariff + flows.exportLowTariffKwh * tariff.energyPriceLowTariff;
   }
 
-  /* Multiplying by a factor of exactly 1 is lossless in floating point, so the
-     net-metering result stays bit-identical to the invoice-validated calculation. */
+  /* One factor for both models: the buy-back share of the energy price */
   const surplusCreditEur = surplusValueAtEnergyPrice * tariff.surplusPriceFactor;
   const deliveredValueEur = deliveredValueAtEnergyPrice * tariff.surplusPriceFactor;
 

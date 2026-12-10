@@ -2,15 +2,17 @@ import { BillingModel, Config, TariffPeriod, TariffPrices } from "@/lib/types";
 
 /**
  * Default share of the energy price paid for delivered energy, per billing model.
- * - netMetering 1.0: the owner's real HEP Opskrba invoice (5/2026) showed the monthly
- *   surplus bought at the full energy tariff.
+ * - netMetering 0.8: HEP Opskrba buys the monthly surplus at 80 % of the energy price
+ *   (Uvjeti opskrbljivača, valid from 10.10.2025). The owner's invoice (5/2026) paid
+ *   0.073059 €/kWh, which is 80 % of the 0.091324 purchase price — it was earlier
+ *   mistaken for the full energy tariff.
  * - netBilling 0.9: a PLACEHOLDER, not validated against an invoice. For households
  *   connected from 1 Jan 2026 the buy-back price follows a statutory formula (ZOIE,
  *   NN 78/25) and depends on the supplier and on how much is delivered, so the user
  *   must replace it with the figure from their own contract or invoice.
  */
 export const DEFAULT_SURPLUS_PRICE_FACTORS: Record<BillingModel, number> = {
-  netMetering: 1,
+  netMetering: 0.8,
   netBilling: 0.9,
 };
 
@@ -31,8 +33,9 @@ export const DEFAULTS: Config = {
   fusionSolarCookie: "",
   fusionSolarStation: "",
   fusionSolarSubdomain: "uni004eu5",
-  /* Jedinstvena tarifa from HEP Opskrba invoice 5/2026 (HEPI plavi) */
-  energyPriceSingleTariff: 0.073059,
+  /* Jedinstvena tarifa from HEP Opskrba invoice 11/2026 (HEPI plavi); same figure as
+     the HEPI price list. 0.073059 used here before was the buy-back price, not this one. */
+  energyPriceSingleTariff: 0.091324,
   energyPriceHighTariff: 0.097189,
   energyPriceLowTariff: 0.047688,
   supplyFee: 0.982,

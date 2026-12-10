@@ -18,7 +18,7 @@ const PERCENT_PER_UNIT = 100;
 /* What "delivered energy" means differs per model, so the hint says which kWh the percentage applies to */
 const HELP_TEXT_BY_BILLING_MODEL: Record<BillingModel, string> = {
   netMetering:
-    "Prema vašem ugovoru/računu. Postotak cijene energije po kojem opskrbljivač otkupljuje mjesečni višak. 100 % odgovara provjerenom HEP računu.",
+    "Prema vašem ugovoru/računu. Postotak cijene energije po kojem opskrbljivač otkupljuje mjesečni višak. 80 % odgovara uvjetima HEP Opskrbe i provjerenom HEP računu.",
   netBilling:
     "Prema vašem ugovoru/računu. Postotak cijene energije po kojem opskrbljivač otkupljuje svu predanu energiju. 90 % je samo početna pretpostavka — otkupna cijena ovisi o ugovoru i može se mijenjati.",
 };
